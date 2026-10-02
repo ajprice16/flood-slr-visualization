@@ -47,7 +47,7 @@ async def lifespan(app: FastAPI):
     WATER_MASK_PROVIDER = water_mask.load_provider()
 
     # IPCC AR6 projections (optional — falls back to embedded global mean)
-    proj_path = os.path.join(BASE_DIR, "dataset", "ipcc_ar6_slr.json")
+    proj_path = os.path.join(BASE_DIR, "data", "ipcc_ar6_slr.json")
     projection.load_projections(proj_path)
 
     yield
@@ -649,10 +649,14 @@ def render_tile_png_multi(tile_paths: List[str], slr_meters: float, z: int, x: i
                 if not datasets:
                     return _get_transparent_tile(size)
 
+                # Fill gaps between DEMs with NaN. DiluviumDEM has no nodata tag,
+                # so merge would otherwise fill uncovered area (e.g. inland where
+                # only stub DEM files exist) with 0.0 — which is below any positive
+                # SLR and renders as solid flooded blocks at low zoom.
                 merge_bounds = lonlat_bounds
-                mosaic_arr, mosaic_transform = merge(datasets, bounds=merge_bounds)
+                mosaic_arr, mosaic_transform = merge(datasets, bounds=merge_bounds, nodata=np.nan)
                 mosaic_arr = mosaic_arr[0]  # merge returns (bands, h, w)
-                nodata = datasets[0].nodata
+                nodata = np.nan
                 src_crs = datasets[0].crs
             finally:
                 for ds in datasets:

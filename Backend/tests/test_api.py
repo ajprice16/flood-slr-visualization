@@ -224,6 +224,24 @@ class TestGetTileWithDem:
         assert resp.status_code == 200
         assert resp.content == app_module._get_transparent_tile()
 
+    def test_gaps_between_merged_dems_are_not_flooded(self, client, tmp_path):
+        # Low-zoom tiles merge several DEMs that only partly cover the tile.
+        # Uncovered area must be no-data, not 0 m (which would render as flooded).
+        _, app_module = client
+        import mercantile
+
+        t = mercantile.tile(139.5, 35.5, 6)  # ~5.6° wide: 2 DEMs leave gaps
+        paths = []
+        for west, south in [(139.0, 35.0), (140.0, 36.0)]:
+            p = tmp_path / f"DiluviumDEM_N{int(south)}_00_E{int(west)}_00.tif"
+            p.write_bytes(_make_dem_bytes(elevation=50.0, west=west, south=south,
+                                          east=west + 1, north=south + 1))
+            paths.append(str(p))
+
+        for mode in ("boundary", "none"):
+            png = app_module.render_tile_png_multi(paths, 2.0, t.z, t.x, t.y, 256, mode, "none")
+            assert png == app_module._get_transparent_tile(), mode
+
     def test_connectivity_and_water_mask_params_flow_into_renderer(self, client, tmp_path):
         c, app_module = client
         dem_bytes = _make_dem_bytes(elevation=0.5)

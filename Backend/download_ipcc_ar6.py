@@ -5,7 +5,7 @@ Source: IPCC AR6 WG1 sea-level projections (Garner et al., 2022)
 Zenodo: https://doi.org/10.5281/zenodo.6382554
 
 Usage:
-    python download_ipcc_ar6.py [--out dataset/ipcc_ar6_slr.json]
+    python download_ipcc_ar6.py [--out data/ipcc_ar6_slr.json]
 
 The output JSON contains regional SLR projections at ~1000 coastal grid points
 for 4 SSP scenarios, decades 2020-2150, and percentiles 5/50/95.
@@ -162,10 +162,10 @@ def convert_to_json(nc_files: list, out_path: str):
         ds = netCDF4.Dataset(nc_path, "r")
 
         # Extract coordinates
-        lats = ds.variables["lat"][:].dataset
-        lons = ds.variables["lon"][:].dataset
-        years = ds.variables["years"][:].dataset.astype(int).tolist()
-        quantiles = ds.variables["quantiles"][:].dataset.tolist()
+        lats = ds.variables["lat"][:].data
+        lons = ds.variables["lon"][:].data
+        years = ds.variables["years"][:].data.astype(int).tolist()
+        quantiles = ds.variables["quantiles"][:].data.tolist()
 
         if output["grid_points"] is None:
             output["grid_points"] = [[float(lat), float(lon)] for lat, lon in zip(lats, lons)]
@@ -177,7 +177,7 @@ def convert_to_json(nc_files: list, out_path: str):
         # sea_level_change may use different axis orders between source bundles.
         # Normalize to (locations, years, quantiles) before sampling target quantiles.
         slc_var = ds.variables["sea_level_change"]
-        slc = slc_var[:].dataset
+        slc = slc_var[:].data
         dims = list(slc_var.dimensions)
         dim_to_axis = {name: idx for idx, name in enumerate(dims)}
         if not {"locations", "years", "quantiles"}.issubset(dim_to_axis):
@@ -227,7 +227,7 @@ def convert_to_json(nc_files: list, out_path: str):
 
 def main():
     parser = argparse.ArgumentParser(description="Download IPCC AR6 SLR projections")
-    parser.add_argument("--out", default=os.path.join(os.path.dirname(__file__), "dataset", "ipcc_ar6_slr.json"))
+    parser.add_argument("--out", default=os.path.join(os.path.dirname(__file__), "data", "ipcc_ar6_slr.json"))
     parser.add_argument("--cache-dir", default=None, help="Directory to cache raw NetCDF files")
     args = parser.parse_args()
 

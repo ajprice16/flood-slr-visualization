@@ -1,8 +1,11 @@
 import { useEffect, useRef, useState } from "react";
 import { analyzeRegion } from "./api";
+import { font, color, radius, labelStyle, SCENARIO_META } from "./theme";
 
-// Decades sampled for the trend (every 20 yr keeps it to 7 requests).
-const YEARS = [2030, 2050, 2070, 2090, 2110, 2130, 2150];
+// Same decades as the year slider (2030–2150, step 10) so the current-year bar
+// always lines up with the slider value.
+const YEARS = Array.from({ length: 13 }, (_, i) => 2030 + i * 10);
+const BAR_AREA_HEIGHT = 72;
 
 const fmt = (n) => {
     if (n == null) return "—";
@@ -53,47 +56,57 @@ export default function PopulationChart({ bbox, scenario, percentile, currentYea
     if (!bbox || tooBroad) return null;
 
     const maxPop = data ? Math.max(1, ...data.map((d) => d.pop ?? 0)) : 1;
+    const current = data?.find((d) => d.year === currentYear);
 
     return (
-        <div style={{ marginTop: "12px", fontSize: "0.9em" }}>
-            <h3 style={{ margin: "4px 0" }}>Affected population over time</h3>
-            <div style={{ fontSize: "0.8em", color: "#666", marginBottom: "6px" }}>
-                {SCENARIO_SHORT[scenario] || scenario} · {percentile}th percentile
+        <div style={{ marginTop: 12, padding: "14px 14px 10px", background: color.surface, borderRadius: radius.card }}>
+            <div style={{ display: "flex", justifyContent: "space-between", alignItems: "baseline", gap: 8 }}>
+                <span style={labelStyle}>Exposure over time</span>
+                <span style={{ fontFamily: font.mono, fontSize: 10, color: color.faint, whiteSpace: "nowrap" }}>
+                    {SCENARIO_META[scenario]?.code || scenario} · {percentile}th pct
+                </span>
             </div>
-            {loading && !data && <div style={{ color: "#666" }}>Loading trend…</div>}
-            {data && (
-                <div style={{ display: "flex", alignItems: "flex-end", gap: "4px", height: "90px" }}>
-                    {data.map(({ year, pop }) => {
-                        const h = pop != null ? Math.max(2, (pop / maxPop) * 80) : 2;
-                        const isCurrent = year === currentYear;
-                        return (
-                            <div
-                                key={year}
-                                title={`${year}: ${pop != null ? pop.toLocaleString() : "no data"} people`}
-                                style={{ flex: 1, display: "flex", flexDirection: "column", alignItems: "center", justifyContent: "flex-end" }}
-                            >
-                                <div style={{ fontSize: "9px", color: "#555", marginBottom: "2px" }}>{fmt(pop)}</div>
-                                <div
-                                    style={{
-                                        width: "100%",
-                                        height: `${h}px`,
-                                        background: isCurrent ? "#856404" : "#f0c040",
-                                        borderRadius: "2px 2px 0 0",
-                                    }}
-                                />
-                                <div style={{ fontSize: "9px", color: "#555", marginTop: "2px" }}>{`'${String(year).slice(2)}`}</div>
-                            </div>
-                        );
-                    })}
-                </div>
+
+            <div style={{ display: "flex", alignItems: "baseline", gap: 6, marginTop: 8, minHeight: 24 }}>
+                <span style={{ fontFamily: font.display, fontSize: 22, fontWeight: 600, color: color.danger, lineHeight: 1 }}>
+                    {fmt(current?.pop)}
+                </span>
+                <span style={{ fontSize: 12, color: color.subtle }}>people in {currentYear}</span>
+            </div>
+
+            <div
+                role="img"
+                aria-label={data
+                    ? `Estimated population affected by year: ${data.map((d) => `${d.year} ${fmt(d.pop)}`).join(", ")}`
+                    : "Loading population trend"}
+                style={{
+                    display: "flex", alignItems: "flex-end", gap: 3, height: BAR_AREA_HEIGHT, marginTop: 12,
+                    opacity: loading && data ? 0.5 : 1, transition: "opacity 0.2s",
+                }}
+            >
+                {(data || YEARS.map((year) => ({ year, pop: null }))).map(({ year, pop }) => {
+                    const h = pop != null ? Math.max(3, (pop / maxPop) * BAR_AREA_HEIGHT) : 3;
+                    const isCurrent = year === currentYear;
+                    return (
+                        <div
+                            key={year}
+                            title={data ? `${year}: ${pop != null ? pop.toLocaleString() : "no data"} people` : undefined}
+                            style={{
+                                flex: 1, height: h, borderRadius: "3px 3px 0 0",
+                                background: pop == null ? color.line : isCurrent ? color.ocean : "#BFD3DF",
+                                transition: "height 0.3s ease, background 0.2s",
+                            }}
+                        />
+                    );
+                })}
+            </div>
+            <div style={{ height: 1, background: color.line }} />
+            <div style={{ display: "flex", justifyContent: "space-between", fontFamily: font.mono, fontSize: 10, color: color.faint, marginTop: 4 }}>
+                <span>2030</span><span>2090</span><span>2150</span>
+            </div>
+            {loading && !data && (
+                <div style={{ fontSize: 11.5, color: color.subtle, marginTop: 6 }}>Loading trend…</div>
             )}
         </div>
     );
 }
-
-const SCENARIO_SHORT = {
-    ssp126: "SSP1-2.6",
-    ssp245: "SSP2-4.5",
-    ssp370: "SSP3-7.0",
-    ssp585: "SSP5-8.5",
-};

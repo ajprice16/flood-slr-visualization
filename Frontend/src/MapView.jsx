@@ -267,8 +267,8 @@ export default function MapView({ floodData, bbox, scenario, year, percentile, r
         const applyRaster = () => {
             const origin = typeof window !== 'undefined' ? window.location.origin : 'http://127.0.0.1:5173';
             const apiBase = origin.includes(':5173') ? origin.replace(':5173', ':8000') : '/api';
-            // v=4: cache-bust for connectivity-mode and water-mask routing
-            const tileUrl = `${apiBase}/tiles/{z}/{x}/{y}?scenario=${scenario}&year=${year}&pct=${percentile}&connectivity=${connectivityMode}&water_mask=${waterMaskMode}&v=4`;
+            // v=5: cache-bust after fixing 0 m fill between merged DEMs (inland blocks)
+            const tileUrl = `${apiBase}/tiles/{z}/{x}/{y}?scenario=${scenario}&year=${year}&pct=${percentile}&connectivity=${connectivityMode}&water_mask=${waterMaskMode}&v=5`;
 
             const hasSlr = resolvedSlr != null && resolvedSlr > 0;
             const desiredOpacity = hasSlr ? 0.7 : 0.0;

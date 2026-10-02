@@ -1,0 +1,5 @@
+# Test/dev dependencies (not installed in the production image).
+#   python3 -m venv .venv && .venv/bin/pip install -r Backend/requirements-dev.txt
+-r Requirements.txt
+pytest==9.0.2
+httpx==0.28.1  # required by fastapi.testclient

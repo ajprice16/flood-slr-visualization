@@ -80,10 +80,13 @@ describe('analyzeRegion', () => {
         vi.stubGlobal('fetch', mockFetch);
         vi.useFakeTimers();
 
-        const promise = analyzeRegion(makeBbox(), makeParams());
+        // Attach the rejection handler before advancing timers: the final
+        // attempt rejects during runAllTimersAsync, and an unobserved rejection
+        // there is reported by vitest as an unhandled error.
+        const assertion = expect(analyzeRegion(makeBbox(), makeParams())).rejects.toThrow('Request failed (503)');
         // Advance through all retry delays (200ms + 400ms)
         await vi.runAllTimersAsync();
-        await expect(promise).rejects.toThrow('Request failed (503)');
+        await assertion;
         expect(mockFetch).toHaveBeenCalledTimes(3);
         vi.useRealTimers();
     });
