@@ -21,6 +21,12 @@ _projection_data = None
 _kdtree = None
 _source_meta: Optional[Dict] = None
 _dropped_on_load = 0
+_values_np: Dict = {}      # (scenario, pct_key) -> float64 array (locations, years)
+_years_np: Optional[np.ndarray] = None
+
+# IDW settings shared by the scalar and the gridded paths
+_IDW_K = 4
+_MAX_DIST_RAD = float(np.radians(5.0))
 
 SCENARIOS = ["ssp126", "ssp245", "ssp370", "ssp585"]
 SCENARIO_LABELS = {
@@ -95,7 +101,7 @@ def load_projections(data_path: str) -> bool:
     If the file doesn't exist, the module still works using embedded global
     mean values. Returns True if regional dataset loaded, False if using fallback.
     """
-    global _projection_data, _kdtree, _source_meta, _dropped_on_load
+    global _projection_data, _kdtree, _source_meta, _dropped_on_load, _values_np, _years_np
 
     if not os.path.exists(data_path):
         print(f"ℹ Regional IPCC projections not found at {data_path}")
@@ -120,6 +126,14 @@ def load_projections(data_path: str) -> bool:
         from scipy.spatial import cKDTree
         points = np.array(_projection_data["grid_points"])  # Nx2 (lat, lon)
         _kdtree = cKDTree(np.radians(points))
+        _values_np = {
+            (sc, pk): np.asarray(rows, dtype=np.float64)
+            for sc, by_pct in _projection_data["values"].items()
+            for pk, rows in by_pct.items()
+        }
+        _years_np = np.asarray(_projection_data["years"], dtype=np.float64)
+        _year_slice.cache_clear()
+        resolve_slr.cache_clear()
 
         n_pts = len(_projection_data["grid_points"])
         scenarios = _projection_data.get("scenarios", [])
@@ -134,6 +148,8 @@ def load_projections(data_path: str) -> bool:
         _kdtree = None
         _source_meta = None
         _dropped_on_load = 0
+        _values_np = {}
+        _years_np = None
         return False
 
 
@@ -164,6 +180,59 @@ def _resolve_global_mean(scenario: str, year: int, percentile: int) -> Optional[
     return _interpolate_years(gm, _GLOBAL_MEAN_YEARS, year)
 
 
+@lru_cache(maxsize=64)
+def _year_slice(scenario: str, pct_key: str, year: int) -> np.ndarray:
+    """Values for every location at ``year`` (linear in time, clamped to the data's range)."""
+    vals = _values_np[(scenario, pct_key)]
+    years = _years_np
+    if year <= years[0]:
+        return vals[:, 0]
+    if year >= years[-1]:
+        return vals[:, -1]
+    i = int(np.searchsorted(years, year, side="right") - 1)
+    frac = (year - years[i]) / (years[i + 1] - years[i])
+    return vals[:, i] + frac * (vals[:, i + 1] - vals[:, i])
+
+
+def sea_level_at(lats, lons, scenario: str, year: int,
+                 percentile: int = 50) -> Optional[np.ndarray]:
+    """Vectorised regional SLR (metres, relative to 1995-2014) at many points.
+
+    ``lats``/``lons`` may be arrays of any matching shape; the result has the
+    same shape. Each point uses inverse-distance weighting over its nearest
+    projection locations, exactly as ``resolve_slr`` does for a single point,
+    and falls back to the embedded global mean where no location is within
+    5 degrees or no regional dataset is loaded. Returns None for an unknown
+    scenario or percentile.
+    """
+    if scenario not in SCENARIOS or percentile not in PERCENTILES:
+        return None
+    lats = np.asarray(lats, dtype=np.float64)
+    lons = np.asarray(lons, dtype=np.float64)
+    shape = np.broadcast(lats, lons).shape
+    lats, lons = np.broadcast_to(lats, shape).ravel(), np.broadcast_to(lons, shape).ravel()
+
+    global_mean = _resolve_global_mean(scenario, year, percentile)
+    pct_key = str(percentile)
+    if not is_loaded() or (scenario, pct_key) not in _values_np:
+        return np.full(shape, global_mean, dtype=np.float64)
+
+    k = min(_IDW_K, len(_projection_data["grid_points"]))
+    dists, indices = _kdtree.query(np.radians(np.column_stack([lats, lons])), k=k)
+    if dists.ndim == 1:
+        dists, indices = dists[:, None], indices[:, None]
+
+    point_vals = _year_slice(scenario, pct_key, int(year))[indices]
+    within = dists <= _MAX_DIST_RAD
+    weights = np.where(within, 1.0 / np.maximum(dists, 1e-10), 0.0)
+    total = weights.sum(axis=1)
+    with np.errstate(invalid="ignore", divide="ignore"):
+        out = (weights * point_vals).sum(axis=1) / total
+    use_global = (dists[:, 0] > _MAX_DIST_RAD) | (total == 0)
+    out[use_global] = global_mean
+    return out.reshape(shape)
+
+
 @lru_cache(maxsize=4096)
 def resolve_slr(lat: float, lon: float, scenario: str, year: int,
                 percentile: int = 50) -> Optional[float]:
@@ -171,6 +240,8 @@ def resolve_slr(lat: float, lon: float, scenario: str, year: int,
 
     Uses inverse-distance weighted interpolation from nearest IPCC grid points.
     Falls back to global mean if no regional dataset or no grid point within 5 degrees.
+    Single-point form of ``sea_level_at``, so the map's per-pixel water level and
+    this value agree exactly at any point.
 
     Args:
         lat, lon: Geographic coordinates (EPSG:4326)
@@ -181,57 +252,16 @@ def resolve_slr(lat: float, lon: float, scenario: str, year: int,
     Returns:
         SLR in meters relative to 1995-2014 baseline, or None if invalid params.
     """
-    if scenario not in SCENARIOS:
-        return None
-    if percentile not in PERCENTILES:
-        return None
+    out = sea_level_at(np.array([lat]), np.array([lon]), scenario, year, percentile)
+    return None if out is None else float(out[0])
 
-    # Without regional dataset, use global mean
+
+def data_version() -> str:
+    """Short identifier of the loaded projection data, for cache keys."""
     if not is_loaded():
-        return _resolve_global_mean(scenario, year, percentile)
-
-    dataset = _projection_data
-    pct_key = str(percentile)
-    if pct_key not in dataset["values"].get(scenario, {}):
-        return _resolve_global_mean(scenario, year, percentile)
-
-    years = dataset["years"]
-
-    # Find nearest grid points (up to 4 for IDW)
-    query_rad = np.radians([lat, lon])
-    k = min(4, len(dataset["grid_points"]))
-    dists, indices = _kdtree.query(query_rad, k=k)
-
-    if np.isscalar(dists):
-        dists = np.array([dists])
-        indices = np.array([indices])
-
-    # If nearest point is beyond ~5 degrees, fall back to global mean
-    max_dist_rad = np.radians(5.0)
-    if dists[0] > max_dist_rad:
-        return _resolve_global_mean(scenario, year, percentile)
-
-    # IDW interpolation from nearby grid points
-    values_arr = dataset["values"][scenario][pct_key]
-    total_weight = 0.0
-    weighted_val = 0.0
-
-    for dist, idx in zip(dists, indices):
-        if dist > max_dist_rad:
-            continue
-        weight = 1.0 / max(float(dist), 1e-10)
-
-        # Interpolate across years for this grid point
-        point_values = values_arr[int(idx)]
-        value = _interpolate_years(point_values, years, year)
-
-        weighted_val += weight * value
-        total_weight += weight
-
-    if total_weight == 0:
-        return _resolve_global_mean(scenario, year, percentile)
-
-    return weighted_val / total_weight
+        return "gm"
+    md5 = (_source_meta or {}).get("md5")
+    return (md5[:8] if md5 else "legacy") + f"-{len(_projection_data['grid_points'])}"
 
 
 def get_projection_at(lat: float, lon: float) -> Dict:
