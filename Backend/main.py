@@ -53,6 +53,8 @@ async def lifespan(app: FastAPI):
 
     # GIA land motion (optional — without it, scenario levels are AR6 novlm only)
     land_motion.load_gia(os.path.join(BASE_DIR, "data", "gia_caron2018.json"))
+    # GNSS station residuals on top of GIA (optional)
+    land_motion.load_gnss(os.path.join(BASE_DIR, "data", "vlm_gnss.json"))
 
     yield
 
@@ -902,7 +904,7 @@ def get_tile(z: int, x: int, y: int,
     Two modes:
       - Legacy: ?slr=1.0 (a uniform water level; no land motion)
       - Scenario: ?scenario=ssp245&year=2100&pct=50 (per-pixel IPCC AR6 novlm
-        level, plus GIA land motion unless ?vlm=false or no GIA grid is loaded)
+        level, plus land motion (GNSS + GIA) unless ?vlm=false or no GIA grid is loaded)
     """
     # Validate tile coordinates
     if z < 0 or z > MAX_ZOOM_LEVEL:
@@ -1309,10 +1311,13 @@ def resolve_slr_endpoint(lat: float, lon: float, scenario: str,
     """Resolve the water level for a location under a given scenario.
 
     ``slr_meters`` is the AR6 regional *novlm* projection plus, unless
-    ``vlm=false`` or no GIA grid is loaded, GIA land motion: the GIA
-    sea-surface change since 2005 minus vertical land motion since the DEM
-    epoch (2013). ``components`` gives each term. ``includes_vlm`` describes
-    the AR6 product itself (False: AR6's own VLM term is not in it).
+    ``vlm=false`` or no GIA grid is loaded, land motion: the GIA sea-surface
+    change since 2005 minus vertical land motion since the DEM epoch (2013),
+    from GNSS stations on top of the GIA model where stations are near, the
+    GIA model alone elsewhere. ``components`` gives each term,
+    ``land_motion_source`` which source dominates here and
+    ``land_motion_flags`` any caveats. ``includes_vlm`` describes the AR6
+    product itself (False: AR6's own VLM term is not in it).
     """
     base_slr = projection.resolve_slr(lat, lon, scenario, year, pct)
     if base_slr is None:
@@ -1322,8 +1327,12 @@ def resolve_slr_endpoint(lat: float, lon: float, scenario: str,
     applied = _land_motion_tag(vlm) != "off"
     components: Dict[str, Any] = {"ar6_novlm_m": round(base_slr, 4)}
     total = base_slr
+    flags: List[str] = []
+    source = None
     if applied:
         parts = land_motion.breakdown(lat, lon, year)
+        flags = parts.pop("flags")
+        source = parts["vlm_source"]
         components.update(parts)
         total = base_slr + parts["gia_sea_surface_m"] + parts["land_motion_m"]
     lm_info = land_motion.get_info()
@@ -1335,7 +1344,8 @@ def resolve_slr_endpoint(lat: float, lon: float, scenario: str,
         "includes_vlm": projection.get_product_info()["includes_vlm"],
         "land_motion_applied": applied,
         "land_motion_available": lm_info["loaded"],
-        "land_motion_source": lm_info["source"] if applied else None,
+        "land_motion_source": source,
+        "land_motion_flags": flags,
         "components": components,
         "scenario": scenario,
         "year": year,

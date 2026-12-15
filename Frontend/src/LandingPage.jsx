@@ -99,11 +99,11 @@ export default function LandingPage({ onProceed }) {
                         FEMA, or your local government.
                     </p>
                     <p style={{ margin: "0 0 12px" }}>
-                        <strong style={{ color: "#3D3320" }}>Local conditions vary.</strong> By default the maps include land that is still
-                        rising or sinking after the last ice age (glacial isostatic adjustment), from a global model. They do not yet include
-                        local subsidence from groundwater or oil and gas pumping or sediment compaction, so places where the land is sinking
-                        quickly may flood sooner than shown. Maps also do not reflect storm surge or infrastructure changes that can
-                        significantly affect real-world flood risk.
+                        <strong style={{ color: "#3D3320" }}>Local conditions vary.</strong> By default the maps include the land's own rise
+                        or fall: rates measured by GNSS stations where there are any nearby, and a global model of land still rising or sinking
+                        after the last ice age elsewhere. Today's rates are extended in a straight line. Sinking between stations, such as on
+                        soft delta ground, can be missed, so those places may flood sooner than shown. Maps also do not reflect storm surge or
+                        infrastructure changes that can significantly affect real-world flood risk.
                     </p>
                     <p style={{ margin: 0 }}>
                         By using this website, you acknowledge that the creators assume no liability for decisions made

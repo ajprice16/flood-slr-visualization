@@ -170,4 +170,25 @@ describe('App', () => {
         expect(sw.getAttribute('aria-checked')).toBe('false');
         expect(screen.getByText(/land is held at its measured height/i)).toBeTruthy();
     });
+
+    it('shows the land motion source and caveats from the backend', async () => {
+        const api = await import('../api');
+        api.fetchResolvedSlr.mockResolvedValue({
+            dataset: { slr_meters: 1.2, projection_source: 'regional', land_motion_applied: true,
+                       land_motion_available: true, land_motion_source: 'GNSS + GIA',
+                       land_motion_flags: ['large_land_motion'] },
+            status: 200, ok: true, durationMs: 20,
+        });
+        try {
+            await enterMap();
+            expect(await screen.findByText(/measured by nearby GNSS stations/i)).toBeTruthy();
+            expect(await screen.findByText(/adds more than 0\.5 m/i)).toBeTruthy();
+            expect(screen.getByText(/incl\. land motion \(GNSS \+ GIA\)/)).toBeTruthy();
+        } finally {
+            api.fetchResolvedSlr.mockResolvedValue({
+                dataset: { slr_meters: 0.56, projection_source: 'global_mean' },
+                status: 200, ok: true, durationMs: 20,
+            });
+        }
+    });
 });
