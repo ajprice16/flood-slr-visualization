@@ -159,4 +159,15 @@ describe('App', () => {
         // We can't easily test CSS, but we verify the component doesn't crash.
         expect(screen.getByText(/Low \(5th\)/)).toBeTruthy();
     });
+
+    it('shows a land motion switch that is on by default and toggles off', async () => {
+        await enterMap();
+        const sw = screen.getByRole('switch', { name: /Include land motion/i });
+        expect(sw.getAttribute('aria-checked')).toBe('true');
+        await act(async () => {
+            fireEvent.click(sw);
+        });
+        expect(sw.getAttribute('aria-checked')).toBe('false');
+        expect(screen.getByText(/land is held at its measured height/i)).toBeTruthy();
+    });
 });

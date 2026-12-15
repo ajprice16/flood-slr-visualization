@@ -35,6 +35,7 @@ import logging
 logger = logging.getLogger(__name__)
 
 import projection
+import land_motion
 import water_mask
 
 
@@ -49,6 +50,9 @@ async def lifespan(app: FastAPI):
     # IPCC AR6 projections (optional — falls back to embedded global mean)
     proj_path = os.path.join(BASE_DIR, "data", "ipcc_ar6_slr.json")
     projection.load_projections(proj_path)
+
+    # GIA land motion (optional — without it, scenario levels are AR6 novlm only)
+    land_motion.load_gia(os.path.join(BASE_DIR, "data", "gia_caron2018.json"))
 
     yield
 
@@ -579,8 +583,9 @@ def _make_dst_transform(bounds, size: int) -> Affine:
 #
 # A "level" is either a number (a uniform water level in metres, used by the
 # legacy ?slr= mode) or a hashable tuple
-#   ("scenario", scenario, year, percentile, projection.data_version())
-# that is resolved to a smooth water-level surface. The surface is evaluated on
+#   ("scenario", scenario, year, percentile, projection.data_version(), lm)
+# that is resolved to a smooth water-level surface. ``lm`` is "off", or the
+# loaded GIA grid's version when land motion is added (see land_motion.py). The surface is evaluated on
 # a coarse lattice (LATTICE_SEGMENTS cells per 256-px tile) and bilinearly
 # upsampled. Lattice nodes sit on tile edges in Web Mercator, so neighbouring
 # tiles share edge values and the surface has no seams.
@@ -654,13 +659,35 @@ def _is_uniform_level(level) -> bool:
 def _level_cache_key(level) -> str:
     if _is_uniform_level(level):
         return f"u{float(level):.3f}"
-    _, scenario, year, pct, version = level
-    return f"s:{scenario}:{year}:{pct}:{version}"
+    _, scenario, year, pct, version, lm = level
+    return f"s:{scenario}:{year}:{pct}:{version}:lm-{lm}"
+
+
+def _land_motion_tag(vlm: bool) -> str:
+    """Level-tuple tag: the GIA grid version when land motion is applied, else "off"."""
+    return land_motion.version() if (vlm and land_motion.is_loaded()) else "off"
+
+
+def _scenario_level(scenario: str, year: int, pct: int, vlm: bool) -> tuple:
+    return ("scenario", scenario, int(year), int(pct), projection.data_version(), _land_motion_tag(vlm))
+
+
+def _point_water_level(lat: float, lon: float, scenario: str, year: int, pct: int,
+                       vlm: bool) -> Optional[float]:
+    """Water level at one point: AR6 novlm, plus land motion when applied."""
+    base = projection.resolve_slr(lat, lon, scenario, year, pct)
+    if base is None or _land_motion_tag(vlm) == "off":
+        return base
+    return base + float(land_motion.water_level_term(np.array([lat]), np.array([lon]), year)[0])
 
 
 def _scenario_lattice(level, lons: np.ndarray, lats: np.ndarray) -> Optional[np.ndarray]:
-    _, scenario, year, pct, _version = level
-    return projection.sea_level_at(lats, lons, scenario, year, pct)
+    _, scenario, year, pct, _version, lm = level
+    values = projection.sea_level_at(lats, lons, scenario, year, pct)
+    if values is None or lm == "off":
+        return values
+    term = land_motion.water_level_term(lats, lons, year)
+    return values if term is None else values + term
 
 
 def _water_level_mercator(level, bounds_3857, size: int):
@@ -868,12 +895,14 @@ def get_tile(z: int, x: int, y: int,
              year: Optional[int] = None,
              pct: int = 50,
              connectivity: str = "boundary",
-             water_mask: str = "none"):
+             water_mask: str = "none",
+             vlm: bool = True):
     """Return a PNG flood overlay tile for z/x/y.
 
     Two modes:
-      - Legacy: ?slr=1.0 (direct SLR value)
-      - Scenario: ?scenario=ssp245&year=2100&pct=50 (resolved per-tile from IPCC AR6)
+      - Legacy: ?slr=1.0 (a uniform water level; no land motion)
+      - Scenario: ?scenario=ssp245&year=2100&pct=50 (per-pixel IPCC AR6 novlm
+        level, plus GIA land motion unless ?vlm=false or no GIA grid is loaded)
     """
     # Validate tile coordinates
     if z < 0 or z > MAX_ZOOM_LEVEL:
@@ -897,12 +926,12 @@ def get_tile(z: int, x: int, y: int,
     elif scenario and year:
         center_lat = (b.south + b.north) / 2
         center_lon = (b.west + b.east) / 2
-        center_value = projection.resolve_slr(center_lat, center_lon, scenario, year, pct)
+        center_value = _point_water_level(center_lat, center_lon, scenario, year, pct, vlm)
         if center_value is None:  # unknown scenario or percentile
             slr_meters, level = 0.0, 0.0
         else:
             slr_meters = center_value
-            level = ("scenario", scenario, int(year), int(pct), projection.data_version())
+            level = _scenario_level(scenario, year, pct, vlm)
     else:
         slr_meters = 1.0  # default fallback
         level = 1.0
@@ -963,6 +992,7 @@ def analyze_region(
     year: Optional[int] = Query(None, ge=2020, le=2200),
     pct: int = Query(50, ge=1, le=99),
     sample_limit: int = Query(100, ge=1, le=10000),
+    vlm: bool = True,
 ):
     """Analyze a geographic region for flood risk with SLR.
 
@@ -980,10 +1010,9 @@ def analyze_region(
         effective_slr = slr
         level = float(slr)
     elif scenario and year:
-        center_value = projection.resolve_slr(center_lat, center_lon, scenario, year, pct)
+        center_value = _point_water_level(center_lat, center_lon, scenario, year, pct, vlm)
         effective_slr = center_value or 0.0
-        level = (0.0 if center_value is None
-                 else ("scenario", scenario, int(year), int(pct), projection.data_version()))
+        level = 0.0 if center_value is None else _scenario_level(scenario, year, pct, vlm)
     else:
         effective_slr = 1.0
         level = 1.0
@@ -1157,6 +1186,7 @@ def analyze_region(
             "scenario": scenario,
             "year": year,
             "percentile": pct,
+            "land_motion_applied": (not _is_uniform_level(level)) and level[5] != "off",
             "tiles_used": tile_names,
             "crs": "EPSG:4326",
             "elevation_min": elev_min,
@@ -1275,23 +1305,38 @@ def analyze(city: str, slr: float, sample_limit: int = 500, include_points: bool
 
 @app.get("/resolve_slr")
 def resolve_slr_endpoint(lat: float, lon: float, scenario: str,
-                         year: int, pct: int = 50):
-    """Resolve effective SLR for a location under a given scenario.
+                         year: int, pct: int = 50, vlm: bool = True):
+    """Resolve the water level for a location under a given scenario.
 
-    Returns the IPCC AR6 regional projection. The regional file is the AR6
-    *novlm* product, so vertical land motion (GIA, subsidence, uplift) is NOT
-    included; ``includes_vlm`` in the response says so explicitly.
+    ``slr_meters`` is the AR6 regional *novlm* projection plus, unless
+    ``vlm=false`` or no GIA grid is loaded, GIA land motion: the GIA
+    sea-surface change since 2005 minus vertical land motion since the DEM
+    epoch (2013). ``components`` gives each term. ``includes_vlm`` describes
+    the AR6 product itself (False: AR6's own VLM term is not in it).
     """
     base_slr = projection.resolve_slr(lat, lon, scenario, year, pct)
     if base_slr is None:
         raise HTTPException(status_code=400,
                             detail=f"Invalid scenario '{scenario}' or percentile {pct}")
 
+    applied = _land_motion_tag(vlm) != "off"
+    components: Dict[str, Any] = {"ar6_novlm_m": round(base_slr, 4)}
+    total = base_slr
+    if applied:
+        parts = land_motion.breakdown(lat, lon, year)
+        components.update(parts)
+        total = base_slr + parts["gia_sea_surface_m"] + parts["land_motion_m"]
+    lm_info = land_motion.get_info()
+
     return {
-        "slr_meters": round(base_slr, 4),
+        "slr_meters": round(total, 4),
         "projection_source": "regional" if projection.is_loaded() else "global_mean",
         "projection_product": projection.get_product_info()["product"],
         "includes_vlm": projection.get_product_info()["includes_vlm"],
+        "land_motion_applied": applied,
+        "land_motion_available": lm_info["loaded"],
+        "land_motion_source": lm_info["source"] if applied else None,
+        "components": components,
         "scenario": scenario,
         "year": year,
         "percentile": pct,
@@ -1304,6 +1349,7 @@ def resolve_slr_endpoint(lat: float, lon: float, scenario: str,
 def projection_info(lat: Optional[float] = None, lon: Optional[float] = None):
     # Return available scenario metadata, optionally wit...
     info = projection.get_available_info()
+    info["land_motion"] = land_motion.get_info()
 
     if lat is not None and lon is not None:
         info["projection_at"] = projection.get_projection_at(lat, lon)

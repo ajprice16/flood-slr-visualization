@@ -48,11 +48,13 @@ cd Frontend && npm test                  # vitest
 - Backend: `Backend/projection.py` — IPCC AR6 SLR resolver; kd-tree interpolation over regional grid; embedded global-mean fallback so app works without full dataset download
 - Backend: `Backend/water_mask.py` — optional raster-backed permanent-water mask; activated via `WATER_MASK_RASTER` env var
 - Frontend: `Frontend/src/App.jsx` (controls) + `MapView.jsx` (map) + `StoryMap.jsx` (story panel) + `LandingPage.jsx` (disclaimer gate)
-- Frontend: `Frontend/src/urlState.js` — permalink/QR code state encoding; all view params serialised to query string (`?s=ssp245&y=2100&p=50&c=boundary&w=none&lat=…`)
+- Frontend: `Frontend/src/urlState.js` — permalink/QR code state encoding; all view params serialised to query string (`?s=ssp245&y=2100&p=50&c=boundary&w=none&lat=…`; `lm=0` when land motion is off)
 - Frontend: `Frontend/src/api.js` — API client; `Frontend/src/PopulationChart.jsx` — population trend chart
 - DEM tiles: `Backend/dem/` — DiluviumDEM GeoTIFFs, named `DiluviumDEM_N34_00_E118_00.tif`
 - Population: `Backend/wp_2020/` — WorldPop 2020 ~1 km rasters
-- Projections: `Backend/data/ipcc_ar6_slr.json` (optional, falls back to embedded global mean). This is the AR6 `ar6-regional_novlm-confidence` product (pinned by md5 in `download_ipcc_ar6.py`; the JSON's `source` block records it). It EXCLUDES AR6's background VLM term, which bundled long-term land motion (incl. GIA) with the GIA sea-surface trend. Land motion is planned as a separate per-pixel layer (AR6 novlm + GIA sea-surface rate − VLM rate × years since DEM epoch); do not switch to the `total` product or add VLM to it.
+- Projections: `Backend/data/ipcc_ar6_slr.json` (optional, falls back to embedded global mean). This is the AR6 `ar6-regional_novlm-confidence` product (pinned by md5 in `download_ipcc_ar6.py`; the JSON's `source` block records it). It EXCLUDES AR6's background VLM term, which bundled long-term land motion (incl. GIA) with the GIA sea-surface trend; do not switch to the `total` product or add AR6's VLM to it.
+- Land motion: `Backend/land_motion.py` adds it per lattice node: water level = AR6 novlm + SSH_gia × (t − 2005) − VLM × (t − 2013), uplift positive (2005 = AR6 baseline centre, 2013 = DEM epoch). Phase 2a source is the Caron et al. 2018 GIA grid, `Backend/data/gia_caron2018.json` from `download_gia.py` (optional; without it no land motion is added). SSH_gia = geoid rate + a pinned uniform constant (`scripts/derive_gia_ocean_constant.py`). `vlm` query param (default true) on /tiles, /analyze_region, /resolve_slr; the level tuple's last element is "off" or the GIA grid version, and is part of the Redis key.
+- Zoomed-out tiles: no flood tiles below `MIN_FLOOD_ZOOM` (5); DEMs are read at `DEM_OVERSAMPLE` (2) samples per output pixel.
 - Gateway: `Gateway/` — Nginx reverse proxy (dev); `deploy/Caddyfile` — Caddy with auto-TLS (production)
 
 **IPCC scenarios:** `ssp126` / `ssp245` / `ssp370` / `ssp585`; percentiles: `5` / `50` / `95`

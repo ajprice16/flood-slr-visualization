@@ -33,4 +33,16 @@ describe("urlState", () => {
     it("ignores view when coords are out of range", () => {
         expect(parseUrlState("?lat=200&lon=10").view).toBeNull();
     });
+
+    it("keeps land motion on by default and encodes off as lm=0", () => {
+        const base = { scenario: "ssp245", year: 2100, percentile: 50, connectivity: "boundary", waterMask: "none" };
+        const on = buildShareUrl({ ...base, landMotion: true });
+        expect(on).not.toContain("lm=");
+        expect(parseUrlState(on.slice(on.indexOf("?"))).landMotion).toBeNull();
+        const off = buildShareUrl({ ...base, landMotion: false });
+        expect(off).toContain("lm=0");
+        expect(parseUrlState(off.slice(off.indexOf("?"))).landMotion).toBe(false);
+        expect(parseUrlState("?lm=1").landMotion).toBe(true);
+        expect(parseUrlState("?lm=x").landMotion).toBeNull();
+    });
 });
