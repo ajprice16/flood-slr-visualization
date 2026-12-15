@@ -66,7 +66,7 @@ export default function App() {
     const stories = [
         { name: "Miami", coords: [-80.1918, 25.7617], zoom: 11, scenario: "ssp245", year: 2100, percentile: 50, textFile: "/cities/miami.txt", media: null },
         { name: "New Orleans", coords: [-90.0715, 29.9511], zoom: 11, scenario: "ssp585", year: 2100, percentile: 50, textFile: "/cities/new-orleans.txt", media: null },
-        { name: "Tokyo", coords: [139.6917, 35.6895], zoom: 11, scenario: "ssp245", year: 2100, percentile: 50, textFile: "/cities/tokyo.txt", media: null },
+        { name: "Tokyo", coords: [139.82, 35.67], zoom: 11, scenario: "ssp245", year: 2100, percentile: 50, textFile: "/cities/tokyo.txt", media: null },
         { name: "Tabasco, Mexico", coords: [-92.93, 17.99], zoom: 8, scenario: "ssp370", year: 2100, percentile: 50, textFile: "/cities/tabasco-mexico.txt", media: null },
         { name: "Bangladesh", coords: [90.4, 22.5], zoom: 8, scenario: "ssp245", year: 2100, percentile: 50, textFile: "/cities/bangladesh.txt", media: null }
     ];
