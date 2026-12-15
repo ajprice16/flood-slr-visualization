@@ -18,9 +18,10 @@ under water — along with an estimate of how many people live there today.
 It is built on published science:
 
 - **Sea level projections** come from the [IPCC AR6 WG1 Regional Sea-Level dataset](https://doi.org/10.5281/zenodo.6382554)
-  (Garner et al., 2022) — the same data used by the IPCC's *Sixth Assessment Report*. These are
-  *relative* sea-level projections, so vertical land motion (GIA, subsidence, uplift) is already
-  built into the regional values.
+  (Garner et al., 2022) — the same data used by the IPCC's *Sixth Assessment Report*. The app uses
+  the dataset's *novlm* variant: sea-level change from ocean and ice processes, **without** AR6's
+  background vertical land motion term. Land motion (GIA, subsidence, uplift) is **not currently
+  included**; adding it as a separate, higher-resolution layer is planned.
 - **Land elevation** comes from **DiluviumDEM**, a coastal-optimized digital elevation model
   built specifically to correct the well-known overestimates of SRTM in low-lying coastal areas.
 - **Population exposure** is computed from **WorldPop 2020** ~1 km gridded population.

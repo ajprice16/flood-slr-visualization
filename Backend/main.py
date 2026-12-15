@@ -1126,8 +1126,9 @@ def resolve_slr_endpoint(lat: float, lon: float, scenario: str,
                          year: int, pct: int = 50):
     """Resolve effective SLR for a location under a given scenario.
 
-    Returns the IPCC AR6 regional projection (relative sea level, which
-    already includes the vertical land motion / GIA background term).
+    Returns the IPCC AR6 regional projection. The regional file is the AR6
+    *novlm* product, so vertical land motion (GIA, subsidence, uplift) is NOT
+    included; ``includes_vlm`` in the response says so explicitly.
     """
     base_slr = projection.resolve_slr(lat, lon, scenario, year, pct)
     if base_slr is None:
@@ -1137,6 +1138,8 @@ def resolve_slr_endpoint(lat: float, lon: float, scenario: str,
     return {
         "slr_meters": round(base_slr, 4),
         "projection_source": "regional" if projection.is_loaded() else "global_mean",
+        "projection_product": projection.get_product_info()["product"],
+        "includes_vlm": projection.get_product_info()["includes_vlm"],
         "scenario": scenario,
         "year": year,
         "percentile": pct,

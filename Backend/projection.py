@@ -3,6 +3,10 @@
 Loads regional SLR projections and resolves scenario+year+percentile to meters
 for any geographic location using spatial interpolation.
 
+The regional file is the AR6 *novlm* product (see download_ipcc_ar6.py): sea
+level change from ocean and ice processes WITHOUT AR6's background vertical
+land motion term. Land motion is not included in these values.
+
 Includes embedded global mean fallback dataset from AR6 Table 9.9 so the app
 works without downloading the full regional dataset.
 """
@@ -15,6 +19,8 @@ from typing import Optional, Dict, List
 
 _projection_data = None
 _kdtree = None
+_source_meta: Optional[Dict] = None
+_dropped_on_load = 0
 
 SCENARIOS = ["ssp126", "ssp245", "ssp370", "ssp585"]
 SCENARIO_LABELS = {
@@ -53,13 +59,43 @@ _GLOBAL_MEAN = {
 }
 
 
+def _drop_invalid_locations(data: Dict) -> int:
+    """Remove locations whose values are non-finite or all exactly zero.
+
+    Older converter versions wrote AR6 fill values as 0.0, which the IDW
+    interpolation would then treat as "0 m of sea level rise". A real location
+    is never exactly 0.0 in every year, scenario and percentile, so those rows
+    are fill artefacts. Mutates ``data`` in place and returns the number dropped.
+    """
+    n = len(data["grid_points"])
+    keep = np.ones(n, dtype=bool)
+    all_zero = np.ones(n, dtype=bool)
+    for scenario_vals in data["values"].values():
+        for rows in scenario_vals.values():
+            arr = np.asarray(rows, dtype=float)
+            if arr.shape[0] != n:
+                raise ValueError("values rows do not match grid_points")
+            keep &= np.isfinite(arr).all(axis=1)
+            all_zero &= (arr == 0.0).all(axis=1)
+    keep &= ~all_zero
+    dropped = int(n - keep.sum())
+    if dropped:
+        idx = np.flatnonzero(keep)
+        data["grid_points"] = [data["grid_points"][i] for i in idx]
+        for scenario_vals in data["values"].values():
+            for key in list(scenario_vals.keys()):
+                rows = scenario_vals[key]
+                scenario_vals[key] = [rows[i] for i in idx]
+    return dropped
+
+
 def load_projections(data_path: str) -> bool:
     """Load IPCC AR6 regional projection dataset from JSON file.
 
     If the file doesn't exist, the module still works using embedded global
     mean values. Returns True if regional dataset loaded, False if using fallback.
     """
-    global _projection_data, _kdtree
+    global _projection_data, _kdtree, _source_meta, _dropped_on_load
 
     if not os.path.exists(data_path):
         print(f"ℹ Regional IPCC projections not found at {data_path}")
@@ -69,6 +105,17 @@ def load_projections(data_path: str) -> bool:
     try:
         with open(data_path) as f:
             _projection_data = json.load(f)
+
+        _source_meta = _projection_data.get("source")
+        _dropped_on_load = _drop_invalid_locations(_projection_data)
+        if _dropped_on_load:
+            print(f"ℹ Dropped {_dropped_on_load} projection locations with missing (fill) values")
+        if _source_meta:
+            print(f"  Projection product: {_source_meta.get('product')} "
+                  f"(includes_vlm={_source_meta.get('includes_vlm')}, md5={_source_meta.get('md5')})")
+        else:
+            print("⚠ Projection file has no 'source' metadata; product cannot be confirmed. "
+                  "Regenerate it with download_ipcc_ar6.py.")
 
         from scipy.spatial import cKDTree
         points = np.array(_projection_data["grid_points"])  # Nx2 (lat, lon)
@@ -85,6 +132,8 @@ def load_projections(data_path: str) -> bool:
         print("  Using embedded global mean fallback")
         _projection_data = None
         _kdtree = None
+        _source_meta = None
+        _dropped_on_load = 0
         return False
 
 
@@ -210,9 +259,26 @@ def get_projection_at(lat: float, lon: float) -> Dict:
     return output
 
 
+def get_product_info() -> Dict:
+    """Describe which projection product is in use and whether it includes land motion.
+
+    includes_vlm is None when a regional file without provenance metadata is loaded.
+    """
+    if not is_loaded():
+        return {"product": "ar6-global-mean-embedded", "includes_vlm": False}
+    meta = _source_meta or {}
+    return {
+        "product": meta.get("product", "unknown"),
+        "includes_vlm": meta.get("includes_vlm"),
+    }
+
+
 def get_available_info() -> Dict:
     # Return metadata about available projections.
     return {
+        **get_product_info(),
+        "source": _source_meta if is_loaded() else None,
+        "dropped_locations": _dropped_on_load if is_loaded() else 0,
         "regional_loaded": is_loaded(),
         "scenarios": SCENARIOS,
         "scenario_labels": SCENARIO_LABELS,

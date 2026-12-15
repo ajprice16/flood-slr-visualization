@@ -416,7 +416,7 @@ export default function App() {
             </div>
             {resolvedSlr && (
                 <div style={{ fontSize: 11.5, color: color.subtle, marginTop: 3 }}>
-                    IPCC AR6 {resolvedSlr.projection_source === "regional" ? "regional" : "global mean"} · {percentile}th pct
+                    IPCC AR6 {resolvedSlr.projection_source === "regional" ? "regional" : "global mean"} · {percentile}th pct{resolvedSlr.includes_vlm === false ? " · excl. land motion" : ""}
                 </div>
             )}
 
