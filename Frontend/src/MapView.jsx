@@ -282,6 +282,7 @@ export default function MapView({ floodData, bbox, scenario, year, percentile, r
                     type: "raster",
                     tiles: [tileUrl],
                     tileSize: 256,
+                    minzoom: 5, // backend MIN_FLOOD_ZOOM: no flood tiles when zoomed out further
                 });
                 map.addLayer({
                     id: "flood-raster-layer",
