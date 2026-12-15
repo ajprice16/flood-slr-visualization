@@ -574,6 +574,92 @@ def _make_dst_transform(bounds, size: int) -> Affine:
 
 
 
+# ---------------------------------------------------------------------------
+# Per-pixel water level
+#
+# A "level" is either a number (a uniform water level in metres, used by the
+# legacy ?slr= mode) or a hashable tuple
+#   ("scenario", scenario, year, percentile, projection.data_version())
+# that is resolved to a smooth water-level surface. The surface is evaluated on
+# a coarse lattice (LATTICE_SEGMENTS cells per 256-px tile) and bilinearly
+# upsampled. Lattice nodes sit on tile edges in Web Mercator, so neighbouring
+# tiles share edge values and the surface has no seams.
+# ---------------------------------------------------------------------------
+
+LATTICE_SEGMENTS = 16
+_EARTH_RADIUS_M = 6378137.0
+
+
+def _mercator_to_lonlat(x: np.ndarray, y: np.ndarray) -> Tuple[np.ndarray, np.ndarray]:
+    lon = np.degrees(x / _EARTH_RADIUS_M)
+    lat = np.degrees(2.0 * np.arctan(np.exp(y / _EARTH_RADIUS_M)) - np.pi / 2.0)
+    return lon, lat
+
+
+def _upsample_bilinear(lattice: np.ndarray, out_h: int, out_w: int) -> np.ndarray:
+    """Bilinear interpolation of a lattice whose nodes span the output's outer
+    edges, sampled at output pixel centres."""
+    n_y, n_x = lattice.shape[0] - 1, lattice.shape[1] - 1
+    fy = (np.arange(out_h) + 0.5) / out_h * n_y
+    fx = (np.arange(out_w) + 0.5) / out_w * n_x
+    y0 = np.clip(np.floor(fy).astype(int), 0, n_y - 1)
+    x0 = np.clip(np.floor(fx).astype(int), 0, n_x - 1)
+    ty = (fy - y0)[:, None]
+    tx = (fx - x0)[None, :]
+    a = lattice[y0][:, x0]
+    b = lattice[y0][:, x0 + 1]
+    c = lattice[y0 + 1][:, x0]
+    d = lattice[y0 + 1][:, x0 + 1]
+    return (a * (1 - ty) * (1 - tx) + b * (1 - ty) * tx + c * ty * (1 - tx) + d * ty * tx)
+
+
+def _is_uniform_level(level) -> bool:
+    return isinstance(level, (int, float, np.floating))
+
+
+def _level_cache_key(level) -> str:
+    if _is_uniform_level(level):
+        return f"u{float(level):.3f}"
+    _, scenario, year, pct, version = level
+    return f"s:{scenario}:{year}:{pct}:{version}"
+
+
+def _scenario_lattice(level, lons: np.ndarray, lats: np.ndarray) -> Optional[np.ndarray]:
+    _, scenario, year, pct, _version = level
+    return projection.sea_level_at(lats, lons, scenario, year, pct)
+
+
+def _water_level_mercator(level, bounds_3857, size: int):
+    """Water level for a square EPSG:3857 render grid: a scalar for a uniform
+    level, else a (size, size) float32 array (row 0 = north)."""
+    if _is_uniform_level(level):
+        return float(level)
+    left, bottom, right, top = bounds_3857
+    n = LATTICE_SEGMENTS * max(1, size // 256)
+    xs = np.linspace(left, right, n + 1)
+    ys = np.linspace(top, bottom, n + 1)
+    lon2d, lat2d = _mercator_to_lonlat(*np.meshgrid(xs, ys))
+    lattice = _scenario_lattice(level, lon2d, lat2d)
+    if lattice is None:
+        return 0.0
+    return _upsample_bilinear(lattice, size, size).astype(np.float32)
+
+
+def _water_level_lonlat(level, bounds_4326, shape: Tuple[int, int]):
+    """Water level for an EPSG:4326 raster window of ``shape`` (rows, cols):
+    a scalar for a uniform level, else an array of that shape."""
+    if _is_uniform_level(level):
+        return float(level)
+    left, bottom, right, top = bounds_4326
+    lons = np.linspace(left, right, LATTICE_SEGMENTS + 1)
+    lats = np.linspace(top, bottom, LATTICE_SEGMENTS + 1)
+    lon2d, lat2d = np.meshgrid(lons, lats)
+    lattice = _scenario_lattice(level, lon2d, lat2d)
+    if lattice is None:
+        return 0.0
+    return _upsample_bilinear(lattice, shape[0], shape[1]).astype(np.float32)
+
+
 @lru_cache(maxsize=TILE_CACHE_SIZE)
 def render_tile_png_multi_cached(tile_paths_tuple: Tuple[str, ...], slr_meters: float, z: int, x: int, y: int, size: int = 256, connectivity_mode: str = "boundary", water_mask_mode: str = "none") -> bytes:
     # Cached wrapper for render_tile_png_multi. Uses tup...
@@ -588,13 +674,20 @@ def render_tile_png_multi_cached(tile_paths_tuple: Tuple[str, ...], slr_meters: 
         water_mask_mode=water_mask_mode,
     )
 
-def render_tile_png_multi(tile_paths: List[str], slr_meters: float, z: int, x: int, y: int, size: int = 256, connectivity_mode: str = "boundary", water_mask_mode: str = "none") -> bytes:
+def render_tile_png_multi(tile_paths: List[str], slr_meters, z: int, x: int, y: int, size: int = 256, connectivity_mode: str = "boundary", water_mask_mode: str = "none") -> bytes:
     """Render a flood overlay PNG tile using windowed DEM reads.
 
     Uses windowed reads to only load the portion of each DEM that intersects
     the requested map tile, dramatically reducing I/O and memory usage.
+
+    ``slr_meters`` is a water level: a number (uniform level) or a scenario
+    tuple resolved to a per-pixel surface (see _water_level_mercator).
+    A pixel floods where its elevation is below the water level and the
+    water level there is above zero.
     """
-    if slr_meters <= 0 or not tile_paths:
+    if not tile_paths:
+        return _get_transparent_tile(size)
+    if _is_uniform_level(slr_meters) and slr_meters <= 0:
         return _get_transparent_tile(size)
 
     if connectivity_mode not in {"boundary", "none", "full"}:
@@ -617,6 +710,10 @@ def render_tile_png_multi(tile_paths: List[str], slr_meters: float, z: int, x: i
     else:
         render_bounds = (wm.left, wm.bottom, wm.right, wm.top)
         lonlat_bounds = (b.west, b.south, b.east, b.north)
+
+    water_level = _water_level_mercator(slr_meters, render_bounds, render_size)
+    if np.all(np.asarray(water_level) <= 0):
+        return _get_transparent_tile(size)
 
     try:
         if len(tile_paths) == 1:
@@ -687,7 +784,7 @@ def render_tile_png_multi(tile_paths: List[str], slr_meters: float, z: int, x: i
 
         # Compute flood mask and keep only boundary-connected flooding.
         finite = np.isfinite(dst_arr)
-        flooded = finite & (dst_arr < float(slr_meters))
+        flooded = finite & (dst_arr < water_level) & (np.asarray(water_level) > 0)
         del dst_arr
 
         if water_mask_mode != "none" and WATER_MASK_PROVIDER is not None:
@@ -754,22 +851,30 @@ def get_tile(z: int, x: int, y: int,
     if water_mask not in {"none", "raster"}:
         raise HTTPException(status_code=400, detail="Invalid water mask mode")
 
-    # Resolve effective SLR
+    # Resolve the water level: uniform for ?slr=, a per-pixel surface for scenarios.
+    # slr_meters is the value at the tile centre, reported in X-Effective-SLR.
     if slr is not None:
         slr_meters = slr
+        level = round(float(slr), 3)
     elif scenario and year:
         center_lat = (b.south + b.north) / 2
         center_lon = (b.west + b.east) / 2
-        slr_meters = projection.resolve_slr(center_lat, center_lon, scenario, year, pct) or 0.0
+        center_value = projection.resolve_slr(center_lat, center_lon, scenario, year, pct)
+        if center_value is None:  # unknown scenario or percentile
+            slr_meters, level = 0.0, 0.0
+        else:
+            slr_meters = center_value
+            level = ("scenario", scenario, int(year), int(pct), projection.data_version())
     else:
         slr_meters = 1.0  # default fallback
+        level = 1.0
 
     tile_names = find_tiles_in_bbox(b.west, b.south, b.east, b.north, padding_deg=1.0 if connectivity == "full" else 0.0)
     tile_paths = [TILE_INDEX[name]["path"] for name in tile_names if name in TILE_INDEX]
 
     # L2 cache: Redis (shared across workers, survives restarts)
     _r = _get_redis()
-    _rkey = f"tile:{z}:{x}:{y}:{round(slr_meters, 3):.3f}:{connectivity}:{water_mask}"
+    _rkey = f"tile:{z}:{x}:{y}:{_level_cache_key(level)}:{connectivity}:{water_mask}"
     if _r is not None:
         try:
             _cached = _r.get(_rkey)
@@ -788,7 +893,7 @@ def get_tile(z: int, x: int, y: int,
             pass
 
     try:
-        png_bytes = render_tile_png_multi_cached(tuple(tile_paths), round(slr_meters, 3), z, x, y, 256, connectivity, water_mask)
+        png_bytes = render_tile_png_multi_cached(tuple(tile_paths), level, z, x, y, 256, connectivity, water_mask)
         if _r is not None:
             try:
                 _r.setex(_rkey, 3600, png_bytes)
@@ -830,12 +935,19 @@ def analyze_region(
     center_lat = (lat_min + lat_max) / 2
     center_lon = (lon_min + lon_max) / 2
 
+    # effective_slr is the value at the region centre (reported as "slr");
+    # flooding uses a per-pixel water level in scenario mode.
     if slr is not None:
         effective_slr = slr
+        level = float(slr)
     elif scenario and year:
-        effective_slr = projection.resolve_slr(center_lat, center_lon, scenario, year, pct) or 0.0
+        center_value = projection.resolve_slr(center_lat, center_lon, scenario, year, pct)
+        effective_slr = center_value or 0.0
+        level = (0.0 if center_value is None
+                 else ("scenario", scenario, int(year), int(pct), projection.data_version()))
     else:
         effective_slr = 1.0
+        level = 1.0
 
     tile_names = find_tiles_in_bbox(lon_min, lat_min, lon_max, lat_max)
 
@@ -845,7 +957,7 @@ def analyze_region(
     tile_paths = [TILE_INDEX[name]["path"] for name in tile_names]
 
     try:
-        if effective_slr <= 0:
+        if _is_uniform_level(level) and level <= 0:
             return {
                 "bbox": {
                     "lon_min": lon_min,
@@ -916,7 +1028,8 @@ def analyze_region(
                     valid_count += cur_count
 
                     # Flood mask, constrained to boundary-connected regions.
-                    flooded = np.logical_and(finite, arr < float(effective_slr))
+                    water_level = _water_level_lonlat(level, rasterio.windows.bounds(window, src.transform), arr.shape)
+                    flooded = finite & (arr < water_level) & (np.asarray(water_level) > 0)
                     flooded = _keep_boundary_connected_flood(flooded)
                     flooded_count += int(np.sum(flooded))
 
