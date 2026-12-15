@@ -21,12 +21,15 @@ It is built on published science:
   (Garner et al., 2022) — the same data used by the IPCC's *Sixth Assessment Report*. The app uses
   the dataset's *novlm* variant: sea-level change from ocean and ice processes, **without** AR6's
   background vertical land motion term.
-- **Land motion** is added separately, on by default with a toggle in the sidebar. It currently
-  covers glacial isostatic adjustment (GIA) from the [Caron et al. (2018)](https://doi.org/10.1002/2017GL076644)
-  model ensemble: land still rising or sinking after the last ice age, and its effect on the sea
-  surface. The water level is AR6 novlm + GIA sea-surface change since 2005 − land motion since
-  the DEM epoch (2013). Local subsidence (groundwater or oil and gas pumping, sediment compaction)
-  is **not yet included**; a GNSS-based layer is planned.
+- **Land motion** is added separately, on by default with a toggle in the sidebar. Near GNSS
+  stations it uses their measured vertical rates ([Nevada Geodetic Laboratory](https://geodesy.unr.edu)
+  MIDAS velocities); elsewhere it uses glacial isostatic adjustment (GIA) from the
+  [Caron et al. (2018)](https://doi.org/10.1002/2017GL076644) model ensemble, land still rising or
+  sinking after the last ice age. Station rates are blended onto the GIA model with a distance
+  kernel, so the map fades back to GIA away from stations. The water level is AR6 novlm + GIA
+  sea-surface change since 2005 − land motion since the DEM epoch (2013), with today's rates
+  extended in a straight line. Sinking between stations (for example on soft delta ground) can
+  still be missed; radar (InSAR) layers are planned.
 - **Land elevation** comes from **DiluviumDEM**, a coastal-optimized digital elevation model
   built specifically to correct the well-known overestimates of SRTM in low-lying coastal areas.
 - **Population exposure** is computed from **WorldPop 2020** ~1 km gridded population.
@@ -124,7 +127,9 @@ Full diagram and request flow: [Architecture](https://github.com/ajprice16/flood
 | Dataset | Source | License |
 |---------|--------|---------|
 | Sea level projections | IPCC AR6 WG1 Regional SLR — Garner et al., 2022 ([Zenodo](https://doi.org/10.5281/zenodo.6382554)) | CC BY 4.0 |
+| Land motion (GNSS) | [Nevada Geodetic Laboratory](https://geodesy.unr.edu) MIDAS IGS20 velocities — Blewitt et al., 2016 ([doi:10.1002/2015JB012552](https://doi.org/10.1002/2015JB012552)), 2018 ([doi:10.1029/2018EO104623](https://doi.org/10.1029/2018EO104623)) | See source |
 | Land motion (GIA) | Caron et al., 2018, GRL ([doi:10.1002/2017GL076644](https://doi.org/10.1002/2017GL076644)), grid from [JPL VESL](https://vesl.jpl.nasa.gov/solid-earth/gia/) | See source |
+| Earthquake catalogue | [USGS ComCat](https://earthquake.usgs.gov/earthquakes/search/) (stations near large quakes are left out) | Public domain |
 | Elevation (DEM) | DiluviumDEM (Dusseau et al.) | See project |
 | Population | [WorldPop](https://www.worldpop.org) 2020 | CC BY 4.0 |
 | Satellite imagery | Esri World Imagery | Esri tile service terms |

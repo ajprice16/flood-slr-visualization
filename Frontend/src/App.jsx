@@ -35,6 +35,13 @@ function useIsMobile() {
     return isMobile;
 }
 
+// Caveats the backend attaches to the land-motion value at the map centre.
+const LAND_MOTION_FLAG_TEXT = {
+    large_land_motion: "Land motion adds more than 0.5 m here. Today's rate is extended in a straight line, so treat this as rough.",
+    near_ice_loss: "Near melting ice: part of this uplift may already be counted in the sea-level projection.",
+    earthquake_zone: "GNSS stations here were left out after large earthquakes; using the GIA model instead.",
+};
+
 export default function App() {
     const urlState = useRef(parseUrlState()).current;
     const isMobile = useIsMobile();
@@ -306,7 +313,7 @@ export default function App() {
                 <div style={{ display: "flex", alignItems: "center", gap: 6 }}>
                     <span style={labelStyle}>Land Motion</span>
                     <span
-                        title="Adds glacial isostatic adjustment (GIA): land still rising or sinking after the last ice age, and its effect on the sea surface (Caron et al. 2018 model). It does not yet include local subsidence from groundwater or oil and gas pumping, or sediment compaction."
+                        title="Adds the land's own rise or fall. Near GNSS stations it uses their measured rates (Nevada Geodetic Laboratory); elsewhere it uses glacial isostatic adjustment (GIA), land still rising or sinking after the last ice age (Caron et al. 2018 model). Today's rates are extended in a straight line. Sinking between stations, such as on soft delta ground, can be missed."
                         aria-label="What is Land Motion?"
                         style={{ cursor: "help", color: color.subtle, fontSize: 12, lineHeight: 1 }}
                     >&#x2139;</span>
@@ -337,11 +344,20 @@ export default function App() {
             </div>
             <div style={{ fontSize: 11, color: color.subtle, marginTop: 6, lineHeight: 1.45 }}>
                 {landMotion
-                    ? (resolvedSlr && resolvedSlr.land_motion_available === false
-                        ? "Land motion data isn't loaded on this server; showing sea level only."
-                        : "Includes post-glacial uplift and sinking (GIA). Local subsidence is not yet included.")
+                    ? (!resolvedSlr
+                        ? "Includes the land's own rise or fall: GNSS stations where close, post-glacial motion (GIA) elsewhere."
+                        : resolvedSlr.land_motion_available === false
+                            ? "Land motion data isn't loaded on this server; showing sea level only."
+                            : resolvedSlr.land_motion_source === "GNSS + GIA"
+                                ? "Here: measured by nearby GNSS stations, on top of post-glacial motion (GIA)."
+                                : "Here: post-glacial uplift and sinking only (GIA model).")
                     : "Sea level change only: land is held at its measured height."}
             </div>
+            {landMotion && (resolvedSlr?.land_motion_flags || []).map(flag => (
+                <div key={flag} role="note" style={{ fontSize: 11, color: "#8A5A00", marginTop: 4, lineHeight: 1.45 }}>
+                    {LAND_MOTION_FLAG_TEXT[flag] ?? flag}
+                </div>
+            ))}
 
             <div style={divider} />
 
@@ -461,7 +477,7 @@ export default function App() {
             </div>
             {resolvedSlr && (
                 <div style={{ fontSize: 11.5, color: color.subtle, marginTop: 3 }}>
-                    IPCC AR6 {resolvedSlr.projection_source === "regional" ? "regional" : "global mean"} · {percentile}th pct · {resolvedSlr.land_motion_applied ? "incl. GIA land motion" : "excl. land motion"}
+                    IPCC AR6 {resolvedSlr.projection_source === "regional" ? "regional" : "global mean"} · {percentile}th pct · {resolvedSlr.land_motion_applied ? `incl. land motion (${resolvedSlr.land_motion_source === "GNSS + GIA" ? "GNSS + GIA" : "GIA"})` : "excl. land motion"}
                 </div>
             )}
 

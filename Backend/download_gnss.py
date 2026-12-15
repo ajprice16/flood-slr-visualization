@@ -58,16 +58,19 @@ MAX_SIGMA_UP = 2.0          # mm/yr
 MAX_OUTLIER_FRAC = 0.2
 MAX_ABS_RATE = 100.0        # mm/yr
 QUAKE_MIN_MAG = 7.5
-QUAKE_POST_YEARS = 10.0
+QUAKE_POST_YEARS = 20.0
 # Fraction of NGL's coseismic threshold distance used as the exclusion radius.
-QUAKE_RADIUS_FACTOR = 1.0
+# The full distance (~5,750 km for an M9.1) would empty whole regions, e.g. the
+# Sumatra 2004 radius would reach Bangladesh; a quarter keeps the near field.
+QUAKE_RADIUS_FACTOR = 0.25
 NEIGHBOUR_KM = 50.0
 MIN_NEIGHBOURS = 3
 OUTLIER_MM_YR = 2.0
 
-# Kernel settings land_motion.py uses to spread the residuals (set by the
-# leave-one-station-out check; see the PR for the numbers).
-KERNEL_KM = 30.0
+# Kernel settings land_motion.py uses to spread the residuals. 45 km gave the
+# lowest leave-one-station-out error for stations inside the DEM tiles (0.45
+# mm/yr median, vs 0.68 for GIA alone); 30 and 60 km were within 0.02.
+KERNEL_KM = 45.0
 PRIOR_SD = 1.5              # mm/yr: expected non-GIA motion where no station sees it
 SIGMA_FLOOR = 0.5           # mm/yr: added in quadrature to each station's sigma
 
