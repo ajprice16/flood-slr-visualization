@@ -18,9 +18,10 @@ Steps
 2. Keep stations with at least MIN_YEARS of data, an up-rate uncertainty of
    at most MAX_SIGMA_UP and an up outlier fraction of at most MAX_OUTLIER_FRAC.
 3. Drop stations affected by large earthquakes: any event of magnitude
-   >= QUAKE_MIN_MAG (USGS catalogue) within NGL's coseismic threshold
-   distance r0 = 10**(0.5*M - 0.79) km, from QUAKE_POST_YEARS before the
-   station's record starts to its end. Those places fall back to GIA.
+   >= QUAKE_MIN_MAG (USGS catalogue) within QUAKE_RADIUS_FACTOR times NGL's
+   coseismic threshold distance r0 = 10**(0.5*M - 0.79) km, from
+   QUAKE_POST_YEARS before the station's record starts to its end. Those
+   places fall back to GIA.
 4. Residual = MIDAS up-rate - GIA VLM.
 5. Drop stations whose residual disagrees with the weighted median of their
    neighbours (within NEIGHBOUR_KM) by more than max(OUTLIER_MM_YR, 3 sigma).
@@ -58,6 +59,8 @@ MAX_OUTLIER_FRAC = 0.2
 MAX_ABS_RATE = 100.0        # mm/yr
 QUAKE_MIN_MAG = 7.5
 QUAKE_POST_YEARS = 10.0
+# Fraction of NGL's coseismic threshold distance used as the exclusion radius.
+QUAKE_RADIUS_FACTOR = 1.0
 NEIGHBOUR_KM = 50.0
 MIN_NEIGHBOURS = 3
 OUTLIER_MM_YR = 2.0
@@ -118,14 +121,21 @@ def great_circle_km(lat1, lon1, lat2, lon2):
     return 2 * EARTH_KM * np.arcsin(np.sqrt(np.clip(a, 0, 1)))
 
 
+def quake_radius_km(mag: float, factor: float = None) -> float:
+    """QUAKE_RADIUS_FACTOR x NGL's coseismic threshold distance, 10**(0.5 M - 0.79) km."""
+    return (QUAKE_RADIUS_FACTOR if factor is None else factor) * 10.0 ** (0.5 * mag - 0.79)
+
+
 def quake_affected(st: Dict[str, np.ndarray], quakes: Dict[str, np.ndarray],
-                   min_mag: float = QUAKE_MIN_MAG, post_years: float = QUAKE_POST_YEARS) -> np.ndarray:
-    """True for stations within an event's r0 = 10**(0.5 M - 0.79) km, where the event
+                   min_mag: float = None, post_years: float = QUAKE_POST_YEARS,
+                   factor: float = None) -> np.ndarray:
+    """True for stations within quake_radius_km of an event of at least min_mag that
     happened between (record start - post_years) and the record's end."""
+    min_mag = QUAKE_MIN_MAG if min_mag is None else min_mag
     hit = np.zeros(len(st["lat"]), dtype=bool)
     big = quakes["mag"] >= min_mag
     for t, la, lo, m in zip(quakes["time"][big], quakes["lat"][big], quakes["lon"][big], quakes["mag"][big]):
-        r0 = 10.0 ** (0.5 * m - 0.79)
+        r0 = quake_radius_km(m, factor)
         in_time = (t >= st["start"] - post_years) & (t <= st["end"])
         if not in_time.any():
             continue
@@ -240,7 +250,8 @@ def main():
             "gia_version": land_motion.gia_version(),
             "filters": {"min_years": MIN_YEARS, "max_sigma_up_mm_yr": MAX_SIGMA_UP,
                         "max_outlier_fraction": MAX_OUTLIER_FRAC, "quake_min_mag": QUAKE_MIN_MAG,
-                        "quake_radius": "10**(0.5*M - 0.79) km", "quake_post_years": QUAKE_POST_YEARS,
+                        "quake_radius": f"{QUAKE_RADIUS_FACTOR:g} x 10**(0.5*M - 0.79) km",
+                        "quake_post_years": QUAKE_POST_YEARS,
                         "neighbour_km": NEIGHBOUR_KM, "outlier_mm_yr": OUTLIER_MM_YR},
             "counts": counts,
         },
