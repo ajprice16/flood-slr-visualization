@@ -145,7 +145,7 @@ export default function MapView({ floodData, bbox, scenario, year, percentile, r
                     },
                     {
                         name: "Tokyo",
-                        coords: [139.6917, 35.6895],
+                        coords: [139.82, 35.67],
                         textFile: "/cities/tokyo.txt"
                     },
                     {

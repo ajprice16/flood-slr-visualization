@@ -52,7 +52,7 @@ cd Frontend && npm test                  # vitest
 - Frontend: `Frontend/src/api.js` — API client; `Frontend/src/PopulationChart.jsx` — population trend chart
 - DEM tiles: `Backend/dem/` — DiluviumDEM GeoTIFFs, named `DiluviumDEM_N34_00_E118_00.tif`
 - Population: `Backend/wp_2020/` — WorldPop 2020 ~1 km rasters
-- Projections: `Backend/data/ipcc_ar6_slr.json` (optional, falls back to embedded global mean). This is the AR6 `regional-confidence` *total* product — relative sea level, so vertical land motion (GIA + background VLM) is already baked in; do not add a separate VLM correction.
+- Projections: `Backend/data/ipcc_ar6_slr.json` (optional, falls back to embedded global mean). This is the AR6 `ar6-regional_novlm-confidence` product (pinned by md5 in `download_ipcc_ar6.py`; the JSON's `source` block records it). It EXCLUDES AR6's background VLM term, which bundled long-term land motion (incl. GIA) with the GIA sea-surface trend. Land motion is planned as a separate per-pixel layer (AR6 novlm + GIA sea-surface rate − VLM rate × years since DEM epoch); do not switch to the `total` product or add VLM to it.
 - Gateway: `Gateway/` — Nginx reverse proxy (dev); `deploy/Caddyfile` — Caddy with auto-TLS (production)
 
 **IPCC scenarios:** `ssp126` / `ssp245` / `ssp370` / `ssp585`; percentiles: `5` / `50` / `95`
