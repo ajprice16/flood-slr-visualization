@@ -17,11 +17,12 @@ Steps
    app's tile caches key on it.
 2. Keep stations with at least MIN_YEARS of data, an up-rate uncertainty of
    at most MAX_SIGMA_UP and an up outlier fraction of at most MAX_OUTLIER_FRAC.
-3. Drop stations affected by large earthquakes: any event of magnitude
-   >= QUAKE_MIN_MAG (USGS catalogue) within QUAKE_RADIUS_FACTOR times NGL's
-   coseismic threshold distance r0 = 10**(0.5*M - 0.79) km, from
-   QUAKE_POST_YEARS before the station's record starts to its end. Those
-   places fall back to GIA.
+3. Drop stations in earthquake zones: within QUAKE_RADIUS_FACTOR times NGL's
+   coseismic threshold distance r0 = 10**(0.5*M - 0.79) km of an event of
+   magnitude >= QUAKE_MIN_MAG (USGS catalogue), unless the station's record
+   starts more than QUAKE_POST_YEARS after the event. Stations whose records
+   ended before the quake go too: they measured the pre-quake phase of the
+   cycle. Those places fall back to GIA.
 4. Residual = MIDAS up-rate - GIA VLM.
 5. Drop stations whose residual disagrees with the weighted median of their
    neighbours (within NEIGHBOUR_KM) by more than max(OUTLIER_MM_YR, 3 sigma).
@@ -132,14 +133,14 @@ def quake_radius_km(mag: float, factor: float = None) -> float:
 def quake_affected(st: Dict[str, np.ndarray], quakes: Dict[str, np.ndarray],
                    min_mag: float = None, post_years: float = QUAKE_POST_YEARS,
                    factor: float = None) -> np.ndarray:
-    """True for stations within quake_radius_km of an event of at least min_mag that
-    happened between (record start - post_years) and the record's end."""
+    """True for stations within quake_radius_km of an event of at least min_mag, unless
+    their record starts more than post_years after the event."""
     min_mag = QUAKE_MIN_MAG if min_mag is None else min_mag
     hit = np.zeros(len(st["lat"]), dtype=bool)
     big = quakes["mag"] >= min_mag
     for t, la, lo, m in zip(quakes["time"][big], quakes["lat"][big], quakes["lon"][big], quakes["mag"][big]):
         r0 = quake_radius_km(m, factor)
-        in_time = (t >= st["start"] - post_years) & (t <= st["end"])
+        in_time = t >= st["start"] - post_years
         if not in_time.any():
             continue
         hit |= in_time & (great_circle_km(st["lat"], st["lon"], la, lo) <= r0)

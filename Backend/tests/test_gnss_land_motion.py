@@ -27,6 +27,7 @@ def _midas_line(sid, lat, lon, vu_mm, su_mm=0.5, start=2010.0, end=2024.0, out_u
 
 
 QUAKES = ("time,latitude,longitude,depth,mag\n"
+          "1990-07-16T07:26:34.000Z,15.679,121.172,25,7.7\n"
           "2011-03-11T05:46:24.120Z,38.297,142.373,29,9.1\n"
           "2019-07-06T03:19:53.040Z,35.770,-117.599,8,7.1\n")
 
@@ -42,16 +43,20 @@ class TestBuilder:
 
     def test_quake_rule(self):
         q = dg.parse_quakes(QUAKES)
-        assert q["time"][0] == pytest.approx(2011.19, abs=0.01)
+        assert q["time"][1] == pytest.approx(2011.19, abs=0.01)
         st = dg.parse_midas("\n".join([
             _midas_line("SEND", 38.3, 141.0, 1.0),                         # ~120 km from Tohoku, in record
             _midas_line("LATE", 38.3, 141.0, 1.0, start=2018.0),           # starts within 10 yr after
-            _midas_line("OLDS", 38.3, 141.0, 1.0, start=1996.0, end=2005.0),  # record ends before the quake
+            _midas_line("OLDS", 38.3, 141.0, 1.0, start=1996.0, end=2005.0),  # pre-quake record: still in the zone
             _midas_line("FARR", 25.0, 121.5, 1.0),                         # Taiwan, ~2,500 km away
             _midas_line("RIDG", 34.05, -118.25, 1.0),                      # LA, near the M7.1 below threshold
+            _midas_line("LUZN", 15.7, 121.2, 1.0, start=2015.0),           # starts 25 yr after the M7.7
+            _midas_line("LUZO", 15.7, 121.2, 1.0, start=2005.0),           # starts 15 yr after it
         ]))
         hit = dg.quake_affected(st, q, min_mag=7.5, factor=1.0)
-        assert hit[0] and hit[1] and not hit[2]
+        assert hit[0] and hit[1] and hit[2]
+        quarter = dg.quake_affected(st, q, min_mag=7.5, factor=0.25)
+        assert not quarter[5] and quarter[6]  # Luzon: only the 1990 M7.7 is within reach
         assert hit[3]  # NGL's full r0 for an M9.1 is ~5,750 km
         assert not dg.quake_affected(st, q, min_mag=7.5, factor=0.25)[3]
         assert not hit[4]
