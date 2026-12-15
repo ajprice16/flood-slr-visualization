@@ -589,6 +589,13 @@ def _make_dst_transform(bounds, size: int) -> Affine:
 LATTICE_SEGMENTS = 16
 _EARTH_RADIUS_M = 6378137.0
 
+# Flood tiles below this zoom are not rendered: a z4 tile spans ~22 degrees, so
+# the overlay is meaningless and the DEM reads touch hundreds of files.
+MIN_FLOOD_ZOOM = 5
+# DEMs are read at this many samples per output pixel (never finer than their
+# native ~1 arc-second), so zoomed-out tiles don't load full-resolution rasters.
+DEM_OVERSAMPLE = 2.0
+
 
 def _mercator_to_lonlat(x: np.ndarray, y: np.ndarray) -> Tuple[np.ndarray, np.ndarray]:
     lon = np.degrees(x / _EARTH_RADIUS_M)
@@ -611,6 +618,33 @@ def _upsample_bilinear(lattice: np.ndarray, out_h: int, out_w: int) -> np.ndarra
     c = lattice[y0 + 1][:, x0]
     d = lattice[y0 + 1][:, x0 + 1]
     return (a * (1 - ty) * (1 - tx) + b * (1 - ty) * tx + c * ty * (1 - tx) + d * ty * tx)
+
+
+def _render_bounds(x: int, y: int, z: int, connectivity_mode: str):
+    """Web Mercator render bounds, render size factor and matching lon/lat bounds.
+
+    'full' connectivity renders the 3x3 neighbourhood; the lon/lat bounds are
+    that neighbourhood exactly (latitudes clamped to Web Mercator's limit).
+    """
+    wm = mercantile.xy_bounds(x, y, z)
+    if connectivity_mode == "full":
+        w, h = wm.right - wm.left, wm.top - wm.bottom
+        render_bounds = (wm.left - w, wm.bottom - h, wm.right + w, wm.top + h)
+    else:
+        render_bounds = (wm.left, wm.bottom, wm.right, wm.top)
+    (west, east), (south, north) = (
+        _mercator_to_lonlat(np.array([render_bounds[0], render_bounds[2]]),
+                            np.array([render_bounds[1], render_bounds[3]]))
+    )
+    lonlat_bounds = (float(west), float(max(south, -85.0511)), float(east), float(min(north, 85.0511)))
+    return render_bounds, lonlat_bounds
+
+
+def _read_resolution(x: int, y: int, z: int, size: int) -> float:
+    """Degrees per DEM sample needed for a tile of ``size`` px at zoom ``z``."""
+    b = mercantile.bounds(x, y, z)
+    deg_per_px = min((b.east - b.west) / size, (b.north - b.south) / size)
+    return deg_per_px / DEM_OVERSAMPLE
 
 
 def _is_uniform_level(level) -> bool:
@@ -685,7 +719,7 @@ def render_tile_png_multi(tile_paths: List[str], slr_meters, z: int, x: int, y: 
     A pixel floods where its elevation is below the water level and the
     water level there is above zero.
     """
-    if not tile_paths:
+    if not tile_paths or z < MIN_FLOOD_ZOOM:
         return _get_transparent_tile(size)
     if _is_uniform_level(slr_meters) and slr_meters <= 0:
         return _get_transparent_tile(size)
@@ -695,21 +729,11 @@ def render_tile_png_multi(tile_paths: List[str], slr_meters, z: int, x: int, y: 
     if water_mask_mode not in {"none", "raster"}:
         raise ValueError(f"Invalid water mask mode: {water_mask_mode}")
 
-    # Map tile bounds in lat/lon (for DEM window reads) and Web Mercator (for output grid)
-    b = mercantile.bounds(x, y, z)
-    wm = mercantile.xy_bounds(x, y, z)
+    # Output grid in Web Mercator; DEM reads over the matching lon/lat bounds at
+    # a resolution tied to the output pixel size (see DEM_OVERSAMPLE).
     render_size = size * 3 if connectivity_mode == "full" else size
-    if connectivity_mode == "full":
-        render_bounds = (
-            wm.left - (wm.right - wm.left),
-            wm.bottom - (wm.top - wm.bottom),
-            wm.right + (wm.right - wm.left),
-            wm.top + (wm.top - wm.bottom),
-        )
-        lonlat_bounds = (b.west - 1.0, b.south - 1.0, b.east + 1.0, b.north + 1.0)
-    else:
-        render_bounds = (wm.left, wm.bottom, wm.right, wm.top)
-        lonlat_bounds = (b.west, b.south, b.east, b.north)
+    render_bounds, lonlat_bounds = _render_bounds(x, y, z, connectivity_mode)
+    read_res = _read_resolution(x, y, z, size)
 
     water_level = _water_level_mercator(slr_meters, render_bounds, render_size)
     if np.all(np.asarray(water_level) <= 0):
@@ -728,8 +752,17 @@ def render_tile_png_multi(tile_paths: List[str], slr_meters, z: int, x: int, y: 
                     return _get_transparent_tile(size)
 
                 window = from_bounds(left, bottom, right, top, transform=src.transform)
-                mosaic_arr = src.read(1, window=window)
-                mosaic_transform = src.window_transform(window)
+                native = min(abs(src.res[0]), abs(src.res[1]))
+                if read_res > native * 1.5:
+                    out_w = max(1, int(math.ceil(window.width * native / read_res)))
+                    out_h = max(1, int(math.ceil(window.height * native / read_res)))
+                    mosaic_arr = src.read(1, window=window, out_shape=(out_h, out_w),
+                                          resampling=Resampling.bilinear)
+                    mosaic_transform = src.window_transform(window) * Affine.scale(
+                        window.width / out_w, window.height / out_h)
+                else:
+                    mosaic_arr = src.read(1, window=window)
+                    mosaic_transform = src.window_transform(window)
                 nodata = src.nodata
                 src_crs = src.crs
         else:
@@ -751,7 +784,12 @@ def render_tile_png_multi(tile_paths: List[str], slr_meters, z: int, x: int, y: 
                 # only stub DEM files exist) with 0.0 — which is below any positive
                 # SLR and renders as solid flooded blocks at low zoom.
                 merge_bounds = lonlat_bounds
-                mosaic_arr, mosaic_transform = merge(datasets, bounds=merge_bounds, nodata=np.nan)
+                native = min(min(abs(d.res[0]), abs(d.res[1])) for d in datasets)
+                if read_res > native * 1.5:
+                    mosaic_arr, mosaic_transform = merge(datasets, bounds=merge_bounds, nodata=np.nan,
+                                                         res=read_res, resampling=Resampling.bilinear)
+                else:
+                    mosaic_arr, mosaic_transform = merge(datasets, bounds=merge_bounds, nodata=np.nan)
                 mosaic_arr = mosaic_arr[0]  # merge returns (bands, h, w)
                 nodata = np.nan
                 src_crs = datasets[0].crs
@@ -869,7 +907,8 @@ def get_tile(z: int, x: int, y: int,
         slr_meters = 1.0  # default fallback
         level = 1.0
 
-    tile_names = find_tiles_in_bbox(b.west, b.south, b.east, b.north, padding_deg=1.0 if connectivity == "full" else 0.0)
+    _, (lb_w, lb_s, lb_e, lb_n) = _render_bounds(x, y, z, connectivity)
+    tile_names = [] if z < MIN_FLOOD_ZOOM else find_tiles_in_bbox(lb_w, lb_s, lb_e, lb_n)
     tile_paths = [TILE_INDEX[name]["path"] for name in tile_names if name in TILE_INDEX]
 
     # L2 cache: Redis (shared across workers, survives restarts)
