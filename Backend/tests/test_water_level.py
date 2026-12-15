@@ -139,7 +139,7 @@ def app_module(test_client):
 
 
 def _level(year=2100):
-    return ("scenario", "ssp245", year, 50, projection.data_version())
+    return ("scenario", "ssp245", year, 50, projection.data_version(), "off")
 
 
 class TestWaterLevelSurface:
@@ -244,7 +244,7 @@ class TestPerPixelFlooding:
             resp = c.get(f"/tiles/{t.z}/{t.x}/{t.y}?scenario=ssp245&year=2100&pct=50")
         assert resp.status_code == 200
         level = m.call_args.args[1]
-        assert level == ("scenario", "ssp245", 2100, 50, projection.data_version())
+        assert level == ("scenario", "ssp245", 2100, 50, projection.data_version(), "off")
         assert float(resp.headers["X-Effective-SLR"]) == pytest.approx(
             projection.resolve_slr((bnd.south + bnd.north) / 2, (bnd.west + bnd.east) / 2, "ssp245", 2100, 50), abs=1e-3)
 
