@@ -168,6 +168,20 @@ describe('fetchResolvedSlr', () => {
         const calledUrl = fetch.mock.calls[0][0];
         expect(calledUrl).toContain('/resolve_slr');
         expect(calledUrl).toContain('scenario=ssp245');
+        expect(calledUrl).toContain('vlm=true');
+    });
+
+    it('passes land motion off as vlm=false', async () => {
+        vi.stubGlobal('fetch', vi.fn().mockResolvedValue({
+            ok: true, status: 200,
+            headers: { get: () => 'application/json' },
+            json: () => Promise.resolve({ slr_meters: 0.5 }),
+        }));
+        await fetchResolvedSlr(25.0, -80.0, 'ssp245', 2100, 50, false);
+        expect(fetch.mock.calls[0][0]).toContain('vlm=false');
+        await analyzeRegion({ lon_min: 0, lat_min: 0, lon_max: 1, lat_max: 1 },
+            { scenario: 'ssp245', year: 2100, percentile: 50, landMotion: false });
+        expect(fetch.mock.calls[1][0]).toContain('vlm=false');
     });
 });
 

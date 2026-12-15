@@ -31,7 +31,7 @@ function runWhenStyleReady(map, fn) {
     };
 }
 
-export default function MapView({ floodData, bbox, scenario, year, percentile, resolvedSlr, connectivityMode = "boundary", waterMaskMode = "none", initialView = null, onBoundsChange, pending, lastRequest, mapRef: externalMapRef }) {
+export default function MapView({ floodData, bbox, scenario, year, percentile, resolvedSlr, connectivityMode = "boundary", waterMaskMode = "none", landMotion = true, initialView = null, onBoundsChange, pending, lastRequest, mapRef: externalMapRef }) {
     const mapContainer = useRef(null);
     const mapRef = useRef(null);
     const debounceRef = useRef(null);
@@ -267,8 +267,8 @@ export default function MapView({ floodData, bbox, scenario, year, percentile, r
         const applyRaster = () => {
             const origin = typeof window !== 'undefined' ? window.location.origin : 'http://127.0.0.1:5173';
             const apiBase = origin.includes(':5173') ? origin.replace(':5173', ':8000') : '/api';
-            // v=6: cache-bust for the per-pixel water level (Phase 1); v=5 fixed 0 m fill between merged DEMs
-            const tileUrl = `${apiBase}/tiles/{z}/{x}/{y}?scenario=${scenario}&year=${year}&pct=${percentile}&connectivity=${connectivityMode}&water_mask=${waterMaskMode}&v=6`;
+            // v=7: cache-bust for GIA land motion (Phase 2a); v=6 per-pixel water level; v=5 fixed 0 m fill between merged DEMs
+            const tileUrl = `${apiBase}/tiles/{z}/{x}/{y}?scenario=${scenario}&year=${year}&pct=${percentile}&connectivity=${connectivityMode}&water_mask=${waterMaskMode}&vlm=${landMotion}&v=7`;
 
             const hasSlr = resolvedSlr != null && resolvedSlr > 0;
             const desiredOpacity = hasSlr ? 0.7 : 0.0;
@@ -296,7 +296,7 @@ export default function MapView({ floodData, bbox, scenario, year, percentile, r
         };
 
         return runWhenStyleReady(map, applyRaster);
-    }, [scenario, year, percentile, connectivityMode, waterMaskMode, resolvedSlr]);
+    }, [scenario, year, percentile, connectivityMode, waterMaskMode, landMotion, resolvedSlr]);
 
     return (
         <div style={{ position: "relative", width: "100%", height: "100%" }}>

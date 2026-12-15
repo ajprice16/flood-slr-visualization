@@ -45,6 +45,7 @@ export default function App() {
     const [percentile, setPercentile] = useState(urlState.percentile ?? 50);
     const [connectivityMode, setConnectivityMode] = useState(urlState.connectivity ?? "boundary");
     const [waterMaskMode, setWaterMaskMode] = useState(urlState.waterMask ?? "none");
+    const [landMotion, setLandMotion] = useState(urlState.landMotion ?? true);
     const [showAdvanced, setShowAdvanced] = useState(false);
     const [resolvedSlr, setResolvedSlr] = useState(null);
     const [floodData, setFloodData] = useState(null);
@@ -89,13 +90,13 @@ export default function App() {
         const centerLat = (bbox.lat_min + bbox.lat_max) / 2;
         const centerLon = (bbox.lon_min + bbox.lon_max) / 2;
         let cancelled = false;
-        fetchResolvedSlr(centerLat, centerLon, scenario, year, percentile)
+        fetchResolvedSlr(centerLat, centerLon, scenario, year, percentile, landMotion)
             .then(output => {
                 if (!cancelled) setResolvedSlr(output.dataset);
             })
             .catch(() => {}); // non-critical, silent fail
         return () => { cancelled = true; };
-    }, [bbox?.lon_min, bbox?.lat_min, scenario, year, percentile]);
+    }, [bbox?.lon_min, bbox?.lat_min, scenario, year, percentile, landMotion]);
 
     // Debounced analysis on bbox or scenario change
     useEffect(() => {
@@ -110,7 +111,7 @@ export default function App() {
         const handle = setTimeout(async () => {
             const start = performance.now();
             try {
-                const output = await analyzeRegion(bbox, { scenario, year, percentile }, { signal: controller.signal });
+                const output = await analyzeRegion(bbox, { scenario, year, percentile, landMotion }, { signal: controller.signal });
                 setFloodData(output.dataset);
                 setLastRequest({ status: output.status, ok: output.ok, durationMs: output.durationMs });
             } catch (e) {
@@ -126,7 +127,7 @@ export default function App() {
             controller.abort();
             clearTimeout(handle);
         };
-    }, [bbox?.lon_min, bbox?.lat_min, bbox?.lon_max, bbox?.lat_max, scenario, year, percentile, forceRefresh]);
+    }, [bbox?.lon_min, bbox?.lat_min, bbox?.lon_max, bbox?.lat_max, scenario, year, percentile, landMotion, forceRefresh]);
 
     const cancelAndRestart = async () => {
         try {
@@ -138,7 +139,7 @@ export default function App() {
         controllerRef.current = controller;
         const start = performance.now();
         try {
-            const output = await analyzeRegion(bbox, { scenario, year, percentile }, { signal: controller.signal });
+            const output = await analyzeRegion(bbox, { scenario, year, percentile, landMotion }, { signal: controller.signal });
             setFloodData(output.dataset);
             setLastRequest({ status: output.status, ok: output.ok, durationMs: output.durationMs });
             setError(null);
@@ -166,25 +167,25 @@ export default function App() {
     useEffect(() => {
         const url = buildShareUrl({
             scenario, year, percentile,
-            connectivity: connectivityMode, waterMask: waterMaskMode,
+            connectivity: connectivityMode, waterMask: waterMaskMode, landMotion,
             center: currentCenter, zoom,
         });
         const handle = setTimeout(() => window.history.replaceState(null, "", url), 300);
         return () => clearTimeout(handle);
-    }, [scenario, year, percentile, connectivityMode, waterMaskMode,
+    }, [scenario, year, percentile, connectivityMode, waterMaskMode, landMotion,
         bbox?.lon_min, bbox?.lat_min, bbox?.lon_max, bbox?.lat_max, zoom]);
 
     const openShare = useCallback(() => {
         const url = buildShareUrl({
             scenario, year, percentile,
-            connectivity: connectivityMode, waterMask: waterMaskMode,
+            connectivity: connectivityMode, waterMask: waterMaskMode, landMotion,
             center: currentCenter, zoom,
         });
         setShareUrl(url);
         setCopied(false);
         setShowShare(true);
         QRCode.toDataURL(url, { width: 220, margin: 1 }).then(setShareQr).catch(() => setShareQr(""));
-    }, [scenario, year, percentile, connectivityMode, waterMaskMode,
+    }, [scenario, year, percentile, connectivityMode, waterMaskMode, landMotion,
         bbox?.lon_min, bbox?.lat_min, bbox?.lon_max, bbox?.lat_max, zoom]);
 
     const copyShare = useCallback(() => {
@@ -300,6 +301,50 @@ export default function App() {
 
             <div style={divider} />
 
+            {/* Land motion (GIA) */}
+            <div style={{ display: "flex", alignItems: "center", justifyContent: "space-between", gap: 10 }}>
+                <div style={{ display: "flex", alignItems: "center", gap: 6 }}>
+                    <span style={labelStyle}>Land Motion</span>
+                    <span
+                        title="Adds glacial isostatic adjustment (GIA): land still rising or sinking after the last ice age, and its effect on the sea surface (Caron et al. 2018 model). It does not yet include local subsidence from groundwater or oil and gas pumping, or sediment compaction."
+                        aria-label="What is Land Motion?"
+                        style={{ cursor: "help", color: color.subtle, fontSize: 12, lineHeight: 1 }}
+                    >&#x2139;</span>
+                </div>
+                <button
+                    role="switch"
+                    aria-checked={landMotion}
+                    aria-label="Include land motion"
+                    onClick={() => setLandMotion(v => !v)}
+                    style={{
+                        display: "flex", alignItems: "center", gap: 8, padding: "5px 10px 5px 6px",
+                        borderRadius: 999, cursor: "pointer", border: `1px solid ${landMotion ? color.ocean : color.line}`,
+                        background: landMotion ? "#EAF2F6" : "#fff", font: `600 12px ${font.body}`,
+                        color: landMotion ? color.ocean : color.muted,
+                    }}
+                >
+                    <span style={{
+                        width: 28, height: 16, borderRadius: 999, position: "relative", flexShrink: 0,
+                        background: landMotion ? color.ocean : "#C9D1D8", transition: "background 0.15s",
+                    }}>
+                        <span style={{
+                            position: "absolute", top: 2, left: landMotion ? 14 : 2, width: 12, height: 12,
+                            borderRadius: "50%", background: "#fff", transition: "left 0.15s",
+                        }} />
+                    </span>
+                    {landMotion ? "On" : "Off"}
+                </button>
+            </div>
+            <div style={{ fontSize: 11, color: color.subtle, marginTop: 6, lineHeight: 1.45 }}>
+                {landMotion
+                    ? (resolvedSlr && resolvedSlr.land_motion_available === false
+                        ? "Land motion data isn't loaded on this server; showing sea level only."
+                        : "Includes post-glacial uplift and sinking (GIA). Local subsidence is not yet included.")
+                    : "Sea level change only: land is held at its measured height."}
+            </div>
+
+            <div style={divider} />
+
             {/* Advanced disclosure: flood spread + water mask */}
             <button
                 onClick={() => setShowAdvanced(v => !v)}
@@ -392,7 +437,7 @@ export default function App() {
                 {showTrend ? "Hide trend" : "Show trend over time"}
             </button>
             {showTrend && (
-                <PopulationChart bbox={bbox} scenario={scenario} percentile={percentile} currentYear={year} />
+                <PopulationChart bbox={bbox} scenario={scenario} percentile={percentile} currentYear={year} landMotion={landMotion} />
             )}
         </>
     );
@@ -416,7 +461,7 @@ export default function App() {
             </div>
             {resolvedSlr && (
                 <div style={{ fontSize: 11.5, color: color.subtle, marginTop: 3 }}>
-                    IPCC AR6 {resolvedSlr.projection_source === "regional" ? "regional" : "global mean"} · {percentile}th pct{resolvedSlr.includes_vlm === false ? " · excl. land motion" : ""}
+                    IPCC AR6 {resolvedSlr.projection_source === "regional" ? "regional" : "global mean"} · {percentile}th pct · {resolvedSlr.land_motion_applied ? "incl. GIA land motion" : "excl. land motion"}
                 </div>
             )}
 
@@ -520,6 +565,7 @@ export default function App() {
                     resolvedSlr={effectiveSlr}
                     connectivityMode={connectivityMode}
                     waterMaskMode={waterMaskMode}
+                    landMotion={landMotion}
                     initialView={urlState.view}
                     onBoundsChange={handleBoundsChange}
                     pending={pending}

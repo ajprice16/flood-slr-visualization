@@ -18,7 +18,7 @@ const fmt = (n) => {
 // Re-fetches /analyze_region for each sampled decade when the view, scenario,
 // or percentile changes. Additive and self-contained — does not touch the
 // live flood-tile pipeline.
-export default function PopulationChart({ bbox, scenario, percentile, currentYear }) {
+export default function PopulationChart({ bbox, scenario, percentile, currentYear, landMotion = true }) {
     const [data, setData] = useState(null);   // [{ year, pop }]
     const [loading, setLoading] = useState(false);
     const controllerRef = useRef(null);
@@ -40,7 +40,7 @@ export default function PopulationChart({ bbox, scenario, percentile, currentYea
             try {
                 const results = await Promise.all(
                     YEARS.map((y) =>
-                        analyzeRegion(bbox, { scenario, year: y, percentile }, { signal: controller.signal })
+                        analyzeRegion(bbox, { scenario, year: y, percentile, landMotion }, { signal: controller.signal })
                             .then((r) => ({ year: y, pop: r.dataset?.estimated_population_affected ?? null }))
                             .catch(() => ({ year: y, pop: null }))
                     )
@@ -51,7 +51,7 @@ export default function PopulationChart({ bbox, scenario, percentile, currentYea
             }
         }, 500);
         return () => clearTimeout(handle);
-    }, [bbox?.lon_min, bbox?.lat_min, bbox?.lon_max, bbox?.lat_max, scenario, percentile, tooBroad]);
+    }, [bbox?.lon_min, bbox?.lat_min, bbox?.lon_max, bbox?.lat_max, scenario, percentile, landMotion, tooBroad]);
 
     if (!bbox || tooBroad) return null;
 

@@ -27,6 +27,9 @@ export function parseUrlState(search = window.location.search) {
     const connectivity = CONNECTIVITY.includes(q.get("c")) ? q.get("c") : null;
     const waterMask = WATER_MASK.includes(q.get("w")) ? q.get("w") : null;
 
+    // Land motion is on unless the link says lm=0.
+    const landMotion = q.get("lm") === "0" ? false : (q.get("lm") === "1" ? true : null);
+
     const lat = num(q.get("lat"));
     const lon = num(q.get("lon"));
     const zoom = num(q.get("z"));
@@ -34,18 +37,19 @@ export function parseUrlState(search = window.location.search) {
         ? { center: [lon, lat], zoom: zoom != null ? zoom : 9 }
         : null;
 
-    return { scenario, year, percentile, connectivity, waterMask, view };
+    return { scenario, year, percentile, connectivity, waterMask, landMotion, view };
 }
 
 // Build an absolute shareable URL from the current state.
 export function buildShareUrl(state) {
-    const { scenario, year, percentile, connectivity, waterMask, center, zoom } = state;
+    const { scenario, year, percentile, connectivity, waterMask, landMotion = true, center, zoom } = state;
     const q = new URLSearchParams();
     q.set("s", scenario);
     q.set("y", String(year));
     q.set("p", String(percentile));
     q.set("c", connectivity);
     q.set("w", waterMask);
+    if (!landMotion) q.set("lm", "0");
     if (center) {
         q.set("lat", center[1].toFixed(4));
         q.set("lon", center[0].toFixed(4));
