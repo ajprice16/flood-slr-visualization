@@ -55,6 +55,8 @@ async def lifespan(app: FastAPI):
     land_motion.load_gia(os.path.join(BASE_DIR, "data", "gia_caron2018.json"))
     # GNSS station residuals on top of GIA (optional)
     land_motion.load_gnss(os.path.join(BASE_DIR, "data", "vlm_gnss.json"))
+    # EGMS radar rasters per DEM tile, blended in per pixel (optional, Europe)
+    land_motion.load_insar(os.path.join(BASE_DIR, "vlm_insar"))
 
     yield
 
@@ -680,6 +682,8 @@ def _point_water_level(lat: float, lon: float, scenario: str, year: int, pct: in
     base = projection.resolve_slr(lat, lon, scenario, year, pct)
     if base is None or _land_motion_tag(vlm) == "off":
         return base
+    if land_motion.insar_loaded():
+        return base + land_motion.breakdown(lat, lon, year)["total_m"]
     return base + float(land_motion.water_level_term(np.array([lat]), np.array([lon]), year)[0])
 
 
@@ -706,6 +710,85 @@ def _water_level_mercator(level, bounds_3857, size: int):
     if lattice is None:
         return 0.0
     return _upsample_bilinear(lattice, size, size).astype(np.float32)
+
+
+def _uses_insar(level) -> bool:
+    return (not _is_uniform_level(level)) and level[5] != "off" and land_motion.insar_loaded()
+
+
+def _insar_correction(level, insar_files: List[str], read_bounds_4326, read_res: float,
+                      dst_transform, dst_crs: str, shape: Tuple[int, int], lon2d: np.ndarray,
+                      lat2d: np.ndarray) -> Optional[np.ndarray]:
+    """Per-pixel water-level change (m) from blending EGMS radar land motion over the
+    GNSS + GIA rate: -(t - DEM epoch) * w * (VLM_insar - VLM_base) / 1000.
+
+    lon2d/lat2d: lattice nodes spanning ``shape`` (for the smooth base rate)."""
+    datasets = []
+    try:
+        for path in insar_files:
+            try:
+                datasets.append(rasterio.open(path))
+            except (OSError, ValueError):
+                continue
+        if not datasets:
+            return None
+        native = min(abs(datasets[0].res[0]), abs(datasets[0].res[1]))
+        kwargs = dict(bounds=read_bounds_4326, nodata=np.nan, indexes=[1, 2])
+        if read_res > native * 1.5:
+            kwargs.update(res=read_res, resampling=Resampling.average)
+        arr, transform = merge(datasets, **kwargs)
+        src_crs = datasets[0].crs
+    finally:
+        for ds in datasets:
+            ds.close()
+    vlm_insar = np.full(shape, np.nan, dtype=np.float32)
+    weight = np.full(shape, np.nan, dtype=np.float32)
+    for band, dst in ((0, vlm_insar), (1, weight)):
+        reproject(arr[band], dst, src_transform=transform, src_crs=src_crs, src_nodata=np.nan,
+                  dst_transform=dst_transform, dst_crs=dst_crs, dst_nodata=np.nan,
+                  resampling=Resampling.bilinear)
+    w = np.where(np.isfinite(weight) & np.isfinite(vlm_insar), np.clip(weight, 0.0, 1.0), 0.0)
+    if not np.any(w > 0):
+        return None
+    base = land_motion.rates(lat2d, lon2d)
+    if base is None:
+        return None
+    base_vlm = _upsample_bilinear(base["vlm"], shape[0], shape[1])
+    years = level[2] - land_motion.DEM_EPOCH
+    delta = np.where(w > 0, np.nan_to_num(vlm_insar) - base_vlm, 0.0)
+    return (-years * w * delta / 1000.0).astype(np.float32)
+
+
+def _insar_adjust_mercator(level, water_level, dem_paths, render_bounds, render_size: int,
+                           lonlat_bounds, read_res: float):
+    if not _uses_insar(level) or np.isscalar(water_level):
+        return water_level
+    files = land_motion.insar_files_for(dem_paths)
+    if not files:
+        return water_level
+    left, bottom, right, top = render_bounds
+    n = LATTICE_SEGMENTS * max(1, render_size // 256)
+    lon2d, lat2d = _mercator_to_lonlat(*np.meshgrid(np.linspace(left, right, n + 1),
+                                                    np.linspace(top, bottom, n + 1)))
+    corr = _insar_correction(level, files, lonlat_bounds, read_res, _make_dst_transform(render_bounds, render_size),
+                             "EPSG:3857", (render_size, render_size), lon2d, lat2d)
+    return water_level if corr is None else water_level + corr
+
+
+def _insar_adjust_lonlat(level, water_level, dem_path: str, bounds_4326, shape: Tuple[int, int]):
+    if not _uses_insar(level) or np.isscalar(water_level):
+        return water_level
+    files = land_motion.insar_files_for([dem_path])
+    if not files:
+        return water_level
+    from rasterio.transform import from_bounds as _from_bounds
+    left, bottom, right, top = bounds_4326
+    lon2d, lat2d = np.meshgrid(np.linspace(left, right, LATTICE_SEGMENTS + 1),
+                               np.linspace(top, bottom, LATTICE_SEGMENTS + 1))
+    corr = _insar_correction(level, files, bounds_4326, 0.0,
+                             _from_bounds(left, bottom, right, top, shape[1], shape[0]), "EPSG:4326",
+                             shape, lon2d, lat2d)
+    return water_level if corr is None else water_level + corr
 
 
 def _water_level_lonlat(level, bounds_4326, shape: Tuple[int, int]):
@@ -765,6 +848,8 @@ def render_tile_png_multi(tile_paths: List[str], slr_meters, z: int, x: int, y: 
     read_res = _read_resolution(x, y, z, size)
 
     water_level = _water_level_mercator(slr_meters, render_bounds, render_size)
+    water_level = _insar_adjust_mercator(slr_meters, water_level, tile_paths, render_bounds, render_size,
+                                         lonlat_bounds, read_res)
     if np.all(np.asarray(water_level) <= 0):
         return _get_transparent_tile(size)
 
@@ -1098,7 +1183,9 @@ def analyze_region(
                     valid_count += cur_count
 
                     # Flood mask, constrained to boundary-connected regions.
-                    water_level = _water_level_lonlat(level, rasterio.windows.bounds(window, src.transform), arr.shape)
+                    win_bounds = rasterio.windows.bounds(window, src.transform)
+                    water_level = _water_level_lonlat(level, win_bounds, arr.shape)
+                    water_level = _insar_adjust_lonlat(level, water_level, src.name, win_bounds, arr.shape)
                     flooded = finite & (arr < water_level) & (np.asarray(water_level) > 0)
                     flooded = _keep_boundary_connected_flood(flooded)
                     flooded_count += int(np.sum(flooded))

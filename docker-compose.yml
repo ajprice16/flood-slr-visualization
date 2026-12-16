@@ -11,6 +11,7 @@ services:
       - ./Backend/wp_2020:/app/wp_2020:ro
       - ./Backend/tile_cache:/app/tile_cache
       - ./Backend/data:/app/data:ro
+      - ./Backend/vlm_insar:/app/vlm_insar:ro
     environment:
       - TILE_CACHE_SIZE=${TILE_CACHE_SIZE:-2048}
       - UVICORN_WORKERS=${UVICORN_WORKERS:-10}

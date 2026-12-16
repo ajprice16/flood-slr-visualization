@@ -5,6 +5,8 @@
 Backend/data
 Backend/dem
 Backend/wp_2020
+Backend/egms
+Backend/vlm_insar
 wp_2020/
 tiles_*/
 

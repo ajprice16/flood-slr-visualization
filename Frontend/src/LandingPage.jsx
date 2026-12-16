@@ -100,8 +100,8 @@ export default function LandingPage({ onProceed }) {
                     </p>
                     <p style={{ margin: "0 0 12px" }}>
                         <strong style={{ color: "#3D3320" }}>Local conditions vary.</strong> By default the maps include the land's own rise
-                        or fall: rates measured by GNSS stations where there are any nearby, and a global model of land still rising or sinking
-                        after the last ice age elsewhere. Today's rates are extended in a straight line. Sinking between stations, such as on
+                        or fall: satellite radar measurements in Europe, rates measured by GNSS stations where there are any nearby, and a global
+                        model of land still rising or sinking after the last ice age elsewhere. Today's rates are extended in a straight line. Sinking between stations, such as on
                         soft delta ground, can be missed, so those places may flood sooner than shown. Maps also do not reflect storm surge or
                         infrastructure changes that can significantly affect real-world flood risk.
                     </p>

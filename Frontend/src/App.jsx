@@ -35,6 +35,13 @@ function useIsMobile() {
     return isMobile;
 }
 
+// Short labels for the readout's source line.
+const LAND_MOTION_SOURCE_SHORT = {
+    "InSAR (EGMS)": "radar",
+    "GNSS + GIA": "GNSS + GIA",
+    "GIA model": "GIA",
+};
+
 // Caveats the backend attaches to the land-motion value at the map centre.
 const LAND_MOTION_FLAG_TEXT = {
     large_land_motion: "Land motion adds more than 0.5 m here. Today's rate is extended in a straight line, so treat this as rough.",
@@ -313,7 +320,7 @@ export default function App() {
                 <div style={{ display: "flex", alignItems: "center", gap: 6 }}>
                     <span style={labelStyle}>Land Motion</span>
                     <span
-                        title="Adds the land's own rise or fall. Near GNSS stations it uses their measured rates (Nevada Geodetic Laboratory); elsewhere it uses glacial isostatic adjustment (GIA), land still rising or sinking after the last ice age (Caron et al. 2018 model). Today's rates are extended in a straight line. Sinking between stations, such as on soft delta ground, can be missed."
+                        title="Adds the land's own rise or fall. In Europe it uses satellite radar (Copernicus EGMS) where radar sees the ground; near GNSS stations it uses their measured rates (Nevada Geodetic Laboratory); elsewhere it uses glacial isostatic adjustment (GIA), land still rising or sinking after the last ice age (Caron et al. 2018 model). Today's rates are extended in a straight line. Sinking between measurements, such as on soft delta ground, can be missed."
                         aria-label="What is Land Motion?"
                         style={{ cursor: "help", color: color.subtle, fontSize: 12, lineHeight: 1 }}
                     >&#x2139;</span>
@@ -348,6 +355,8 @@ export default function App() {
                         ? "Includes the land's own rise or fall: GNSS stations where close, post-glacial motion (GIA) elsewhere."
                         : resolvedSlr.land_motion_available === false
                             ? "Land motion data isn't loaded on this server; showing sea level only."
+                            : resolvedSlr.land_motion_source === "InSAR (EGMS)"
+                                ? "Here: measured by satellite radar (Copernicus EGMS). Radar mostly sees buildings and hard ground; soft ground nearby can sink faster."
                             : resolvedSlr.land_motion_source === "GNSS + GIA"
                                 ? "Here: measured by nearby GNSS stations, on top of post-glacial motion (GIA)."
                                 : "Here: post-glacial uplift and sinking only (GIA model).")
@@ -477,7 +486,7 @@ export default function App() {
             </div>
             {resolvedSlr && (
                 <div style={{ fontSize: 11.5, color: color.subtle, marginTop: 3 }}>
-                    IPCC AR6 {resolvedSlr.projection_source === "regional" ? "regional" : "global mean"} · {percentile}th pct · {resolvedSlr.land_motion_applied ? `incl. land motion (${resolvedSlr.land_motion_source === "GNSS + GIA" ? "GNSS + GIA" : "GIA"})` : "excl. land motion"}
+                    IPCC AR6 {resolvedSlr.projection_source === "regional" ? "regional" : "global mean"} · {percentile}th pct · {resolvedSlr.land_motion_applied ? `incl. land motion (${LAND_MOTION_SOURCE_SHORT[resolvedSlr.land_motion_source] ?? "GIA"})` : "excl. land motion"}
                 </div>
             )}
 

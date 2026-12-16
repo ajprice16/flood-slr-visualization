@@ -191,4 +191,23 @@ describe('App', () => {
             });
         }
     });
+
+    it('labels radar land motion in the readout and note', async () => {
+        const api = await import('../api');
+        api.fetchResolvedSlr.mockResolvedValue({
+            dataset: { slr_meters: 1.4, projection_source: 'regional', land_motion_applied: true,
+                       land_motion_available: true, land_motion_source: 'InSAR (EGMS)', land_motion_flags: [] },
+            status: 200, ok: true, durationMs: 20,
+        });
+        try {
+            await enterMap();
+            expect(await screen.findByText(/measured by satellite radar/i)).toBeTruthy();
+            expect(screen.getByText(/incl\. land motion \(radar\)/)).toBeTruthy();
+        } finally {
+            api.fetchResolvedSlr.mockResolvedValue({
+                dataset: { slr_meters: 0.56, projection_source: 'global_mean' },
+                status: 200, ok: true, durationMs: 20,
+            });
+        }
+    });
 });

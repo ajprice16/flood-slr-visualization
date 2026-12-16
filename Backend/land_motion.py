@@ -33,8 +33,19 @@ so VLM = GIA + residual follows the stations where they are dense and fades
 back to GIA away from them. The GIA sea-surface term is kept everywhere:
 GNSS measures the land, not the sea surface.
 
-Both grids are optional: without GIA no land motion is added; without GNSS
-the GIA rates are used alone.
+InSAR (Phase 2c, optional): EGMS Ortho vertical velocities, resampled by
+build_insar.py to 3" rasters on the DEM tiles (vlm_insar/), each with a 0..1
+weight from the local density of radar measurements. Where the weight is
+above 0 the land-motion rate is blended towards the radar value:
+
+    VLM = w * VLM_insar + (1 - w) * (GIA + GNSS residual)
+
+The tile renderer applies this per pixel (main.py); point lookups here sample
+the raster at the point. Radar rates come mostly from buildings and hard
+ground, so soft ground between them can sink faster than shown.
+
+All layers are optional: without GIA no land motion is added; without GNSS
+or InSAR the remaining layers are used.
 """
 
 import hashlib
@@ -64,6 +75,8 @@ ICE_LOSS_REGIONS = {
     "Antarctica": (-90.0, -60.0, -180.0, 180.0),
 }
 _GNSS_K = 64
+# EGMS gives no uncertainty in our rasters; a nominal SD for blended points.
+INSAR_SD_MM_YR = 1.0
 
 _grid: Optional[Dict[str, np.ndarray]] = None
 _meta: Dict = {}
@@ -72,6 +85,8 @@ _gia_version = "none"
 _gnss: Optional[Dict] = None
 _gnss_meta: Dict = {}
 _gnss_version = "none"
+
+_insar: Optional[Dict] = None
 
 
 # ---------------------------------------------------------------------------
@@ -188,6 +203,77 @@ def load_gnss(path: str) -> bool:
     return True
 
 
+def load_insar(directory: str) -> bool:
+    """Index the per-DEM-tile rasters written by build_insar.py."""
+    global _insar
+    _insar = None
+    manifest = os.path.join(directory, "manifest.json")
+    if not os.path.exists(manifest):
+        print(f"ℹ No InSAR layer at {directory} — land motion uses GNSS + GIA")
+        return False
+    try:
+        with open(manifest) as fh:
+            doc = json.load(fh)
+        files = {}
+        for entry in doc.get("dem_tiles", []):
+            cell = dem_cell(entry["dem"])
+            path = os.path.join(directory, entry["file"])
+            if cell and os.path.exists(path):
+                files[cell] = path
+        if not files:
+            raise ValueError("manifest lists no rasters that exist")
+        version_tag = str(doc["version"])
+    except (OSError, ValueError, KeyError, TypeError) as exc:
+        print(f"✗ Could not load InSAR layer {directory}: {exc} — land motion uses GNSS + GIA")
+        return False
+    _insar = {"files": files, "version": version_tag,
+              "meta": {k: doc.get(k) for k in ("source", "release", "settings", "built_utc", "egms_tiles")}}
+    print(f"✓ Loaded InSAR layer ({doc.get('source')} {doc.get('release')}): {len(files)} DEM tiles, version {version_tag}")
+    return True
+
+
+def dem_cell(name: str):
+    """(lat, lon) of a DiluviumDEM tile name or path, e.g. DiluviumDEM_N52_00_E004_00.tif -> (52, 4)."""
+    import re
+    m = re.search(r"DiluviumDEM_([NS])(\d+)_\d+_([EW])(\d+)_\d+\.tif$", os.path.basename(name))
+    if not m:
+        return None
+    return (int(m.group(2)) * (1 if m.group(1) == "N" else -1),
+            int(m.group(4)) * (1 if m.group(3) == "E" else -1))
+
+
+def insar_loaded() -> bool:
+    return _insar is not None and _grid is not None
+
+
+def insar_files_for(dem_paths) -> List[str]:
+    """InSAR rasters for the given DEM tile paths (only those that have one)."""
+    if not insar_loaded():
+        return []
+    out = []
+    for p in dem_paths:
+        cell = dem_cell(p)
+        if cell in _insar["files"]:
+            out.append(_insar["files"][cell])
+    return out
+
+
+def insar_sample(lat: float, lon: float):
+    """(vlm mm/yr, weight) of the InSAR raster at a point, or None."""
+    if not insar_loaded():
+        return None
+    import math
+    path = _insar["files"].get((int(math.floor(lat)), int(math.floor(lon))))
+    if path is None:
+        return None
+    import rasterio
+    with rasterio.open(path) as src:
+        v, w = next(src.sample([(lon, lat)], indexes=[1, 2]))
+    if not (np.isfinite(v) and np.isfinite(w)) or w <= 0:
+        return None
+    return float(v), float(w)
+
+
 def is_loaded() -> bool:
     return _grid is not None
 
@@ -204,7 +290,8 @@ def version() -> str:
     """Short tag for the loaded land-motion data ("none" when not loaded); part of tile cache keys."""
     if _grid is None:
         return "none"
-    return _gia_version if _gnss is None else f"{_gia_version}-g{_gnss_version}"
+    tag = _gia_version if _gnss is None else f"{_gia_version}-g{_gnss_version}"
+    return tag if _insar is None else f"{tag}-i{_insar['version']}"
 
 
 def get_info() -> Dict:
@@ -219,7 +306,10 @@ def get_info() -> Dict:
         "dem_epoch": DEM_EPOCH,
         "version": version(),
         "gnss": None,
+        "insar": None,
     }
+    if insar_loaded():
+        info["insar"] = {**_insar["meta"], "dem_tiles": len(_insar["files"]), "version": _insar["version"]}
     if _gnss is not None:
         info["gnss"] = {
             "dataset": _gnss_meta.get("dataset"),
@@ -234,7 +324,8 @@ def get_info() -> Dict:
 
 
 def source_label() -> str:
-    return "GNSS + GIA" if _gnss is not None else "GIA model"
+    label = "GNSS + GIA" if _gnss is not None else "GIA model"
+    return f"InSAR (EGMS) + {label}" if insar_loaded() else label
 
 
 # ---------------------------------------------------------------------------
@@ -346,6 +437,12 @@ def breakdown(lat: float, lon: float, year: float) -> Optional[Dict]:
         return None
     vlm, vlm_sd, ssh, ssh_sd = (float(r[k][0]) for k in ("vlm", "vlm_sd", "ssh", "ssh_sd"))
     weight = float(r["gnss_weight"][0])
+    insar = insar_sample(lat, lon)
+    insar_w = 0.0
+    if insar is not None:
+        v_insar, insar_w = insar
+        vlm = insar_w * v_insar + (1.0 - insar_w) * vlm
+        vlm_sd = insar_w * INSAR_SD_MM_YR + (1.0 - insar_w) * vlm_sd
     ssh_term = ssh * (year - BASELINE_YEAR) / 1000.0
     vlm_term = -vlm * (year - DEM_EPOCH) / 1000.0
     total = ssh_term + vlm_term
@@ -357,8 +454,10 @@ def breakdown(lat: float, lon: float, year: float) -> Optional[Dict]:
         "vlm_rate_sd_mm_yr": round(vlm_sd, 3),
         "gia_sea_surface_rate_mm_yr": round(ssh, 3),
         "gia_sea_surface_rate_sd_mm_yr": round(ssh_sd, 3),
-        "vlm_source": "GNSS + GIA" if weight >= 0.5 else "GIA model",
+        "vlm_source": ("InSAR (EGMS)" if insar_w >= 0.5
+                       else "GNSS + GIA" if weight >= 0.5 else "GIA model"),
         "gnss_weight": round(weight, 3),
+        "insar_weight": round(insar_w, 3),
         "flags": flags_at(lat, lon, total, weight),
     }
     if "nearest_station_km" in r:
