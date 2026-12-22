@@ -1,5 +1,5 @@
 # Frontend Dockerfile
-FROM node:20-alpine AS build
+FROM node:22-alpine AS build
 WORKDIR /app
 COPY Frontend/package.json Frontend/package-lock.json* /app/
 RUN npm ci
