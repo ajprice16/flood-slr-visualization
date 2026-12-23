@@ -32,10 +32,35 @@ from typing import Dict, List, Optional
 BASE_URL = "https://egms.land.copernicus.eu/insar-api/archive/download/"
 EUROPE_BOX = (27, 71, -32, 44)          # lat min, lat max, lon min, lon max (DEM tile corners)
 RELEASE_VERSIONS = ("2", "1")           # a patched tile is "_2"; try it first
+CHECK_TILE = "E39N32"                   # Amsterdam area: certainly in EGMS, used to test the token
 
 
 class TokenError(RuntimeError):
     """The server refused the token (missing, wrong or expired)."""
+
+
+def clean_token(raw: str) -> str:
+    """Accept the bare token, '?id=<token>', 'id=<token>' or a whole download link."""
+    t = raw.strip().strip("'\"")
+    if "id=" in t:
+        t = t.split("id=", 1)[1]
+    return t.split("&", 1)[0].strip()
+
+
+def check_token(session, release: str, token: str) -> None:
+    """Raise TokenError unless EGMS accepts the token for a tile that certainly exists."""
+    for version in RELEASE_VERSIONS:
+        name = file_name(CHECK_TILE, release, version)
+        r = session.get(BASE_URL + name, params={"id": token}, stream=True, timeout=120)
+        status, ctype = r.status_code, r.headers.get("content-type", "")
+        body = "" if status == 200 else r.text[:200].strip()
+        r.close()
+        if status == 200 and not ctype.startswith(("text/", "application/json")):
+            return
+        if status == 404:
+            continue
+        raise TokenError(f"EGMS refused the token (HTTP {status}): {body or ctype}")
+    raise TokenError(f"{CHECK_TILE} not found for release {release}; check --release")
 
 
 def dem_cells(dem_dir: str) -> List[tuple]:
@@ -96,7 +121,10 @@ def fetch_tile(session, tile: str, release: str, token: str, out_dir: str) -> Op
                 time.sleep(5 * (attempt + 1))
                 continue
             if r.status_code in (401, 403):
-                raise TokenError(f"HTTP {r.status_code} for {name}: token missing, wrong or expired")
+                # A tile EGMS lacks may also be refused: decide by re-testing the token.
+                r.close()
+                check_token(session, release, token)
+                break
             if r.status_code == 404:
                 break  # try the next version suffix
             if r.status_code != 200:
@@ -132,7 +160,7 @@ def main():
     if args.list_only:
         print("\n".join(tiles))
         return
-    token = os.environ.get("EGMS_TOKEN", "").strip()
+    token = clean_token(os.environ.get("EGMS_TOKEN", ""))
     if not token:
         print("✗ Set EGMS_TOKEN (the value after '?id=' in any EGMS Explorer download link)")
         sys.exit(1)
@@ -142,6 +170,8 @@ def main():
     got: Dict[str, Dict] = {}
     missing: List[str] = []
     try:
+        check_token(session, args.release, token)
+        print(f"✓ EGMS accepted the token (tested on {CHECK_TILE}); downloading {len(tiles)} tiles", flush=True)
         for i, tile in enumerate(tiles, 1):
             path = fetch_tile(session, tile, args.release, token, args.out)
             if path:
